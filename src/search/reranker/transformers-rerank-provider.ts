@@ -13,6 +13,7 @@ import { createLogger } from '../../logger.js';
 import { getConfig } from '../../config.js';
 import { withDownloadLimit } from '../../fetch/body-flow.js';
 import { markNativeSessionCreated } from '../../util/native-exit.js';
+import { applyOnnxThreads } from '../../util/onnx-threads.js';
 
 const log = createLogger('reranker');
 
@@ -85,14 +86,15 @@ export class TransformersRerankProvider implements RerankProvider {
     // models don't end up in a user home cache the daemon can't manage.
     env.cacheDir = cacheDir;
 
-    this.loadPromise = withDownloadLimit(() => Promise.all([
-      AutoTokenizer.from_pretrained(this.modelId),
-      // The session exists once the model resolves, even if the tokenizer fails.
-      AutoModelForSequenceClassification.from_pretrained(this.modelId).then((model) => {
-        markNativeSessionCreated();
-        return model;
-      }),
-    ]))
+    this.loadPromise = applyOnnxThreads(getConfig().onnxThreads)
+      .then(() => withDownloadLimit(() => Promise.all([
+        AutoTokenizer.from_pretrained(this.modelId),
+        // The session exists once the model resolves, even if the tokenizer fails.
+        AutoModelForSequenceClassification.from_pretrained(this.modelId).then((model) => {
+          markNativeSessionCreated();
+          return model;
+        }),
+      ])))
       .then(([tokenizer, model]) => {
         this.tokenizer = tokenizer;
         this.model = model;
