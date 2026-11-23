@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { DblpEngine } from '../../../../src/search/engines/dblp.js';
+import { EngineChallengeError } from '../../../../src/search/core/engine-base.js';
 
 interface FetchCall {
   url: string;
@@ -223,5 +224,32 @@ describe('DblpEngine', () => {
     expect(calls[0].url).toContain('q=graph+neural');
     expect(calls[0].url).toContain('format=json');
     expect(calls[0].url).toContain('h=15');
+  });
+
+  // Same bug class as the DDG 202 incident (2026-11-23): DBLP sits behind
+  // Anubis, which serves HTTP 202 challenge pages. 202 is 2xx — the old code
+  // passed !response.ok, JSON-parsed the challenge HTML and threw a raw
+  // SyntaxError upstream (or found 0 hits), so the block was invisible to
+  // retry/UA-rotation/breaker machinery and to the operator.
+  it('throws on 202 bot challenge instead of parsing it as a response', async () => {
+    // Falsifier: a results-shaped body on a 202 must STILL throw — status
+    // decides, not parse success.
+    captureFetch(dblpBody([{ title: 'X', url: 'https://dblp.org/rec/x' }]), true, 202);
+    await expect(new DblpEngine().search('q')).rejects.toThrow(/202/);
+  });
+
+  it('202 rejects with EngineChallengeError so the wrapper rests the engine instead of retrying', async () => {
+    captureFetch(dblpBody([]), true, 202);
+    const err = await new DblpEngine().search('q').catch((e) => e);
+    expect(err).toBeInstanceOf(EngineChallengeError);
+    expect((err as Error).message).toMatch(/202/);
+  });
+
+  it('sends a User-Agent on normal requests too', async () => {
+    const { calls } = captureFetch(dblpBody([]));
+    await new DblpEngine().search('q');
+    const ua = (calls[0].init?.headers as Record<string, string> | undefined)?.['User-Agent'];
+    expect(typeof ua).toBe('string');
+    expect(ua && ua.length > 0).toBe(true);
   });
 });
