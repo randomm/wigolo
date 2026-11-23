@@ -176,6 +176,8 @@ export const SEARCH_ENGINE_DEADLINE_MS = 7_000;
 /** Marginalia's minimum gap. It rate-limits (429) aggressively under a burst.
  * Registered against the engine name, not special-cased in the dispatch logic. */
 export const MARGINALIA_MIN_INTERVAL_MS = 2_000;
+/** arXiv API etiquette: ≤1 request / 3 s per client (marginalia precedent). */
+export const ARXIV_MIN_INTERVAL_MS = 3_000;
 
 /** mwmbl's minimum gap: its public API is run by a non-profit, so one search's
  * queries never reach it closer than this. */
