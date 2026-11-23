@@ -1,6 +1,6 @@
 import type { SearchEngine, SearchEngineOptions, RawSearchResult } from '../../types.js';
 import { createLogger } from '../../logger.js';
-import { engineHttpError, engineJson } from '../core/engine-base.js';
+import { engineHttpError, engineJson, EngineChallengeError } from '../core/engine-base.js';
 
 const log = createLogger('search');
 
@@ -82,7 +82,6 @@ function authorNames(authors: DblpAuthors | undefined): string | undefined {
 
 export class DblpEngine implements SearchEngine {
   name = 'dblp';
-
   async search(query: string, options: SearchEngineOptions = {}): Promise<RawSearchResult[]> {
     const timeoutMs = options.timeoutMs ?? 10000;
     const maxResults = options.maxResults ?? 10;
@@ -97,9 +96,15 @@ export class DblpEngine implements SearchEngine {
 
     const response = await fetch(url, {
       signal: AbortSignal.timeout(timeoutMs),
-      headers: { Accept: 'application/json' },
+      headers: { Accept: 'application/json', 'User-Agent': 'wigolo (local-first research agent)' }, // halo: dblp-202 — descriptive UA (Anubis blocks the default one)
     });
 
+    // halo: dblp-202 — DBLP sits behind Anubis, whose bot challenge is served as
+    // HTTP 202 — a 2xx carrying no JSON. Parsing it as success made the block
+    // invisible (no throw → no breaker, no telemetry). EngineChallengeError
+    // matches upstream's no-retry-on-challenge + rest policy (2026-11-30 audit
+    // re-grade: UA rotation dropped — upstream deleted the user-agents pool).
+    if (response.status === 202) throw new EngineChallengeError('DBLP blocked (bot challenge): HTTP 202');
     if (!response.ok) throw engineHttpError('DBLP', response);
 
     const data = (await engineJson(response)) as DblpResponse;
