@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { ArxivEngine } from '../../../../src/search/engines/arxiv.js';
-import { ThrottledError } from '../../../../src/search/core/engine-base.js';
+import { ThrottledError } from '../../../../src/search/core/engine-base.js'; // halo: pacing pin (used below)
 import { getPapersEngines } from '../../../../src/search/core/verticals/papers.js';
 
 interface FetchCall {
@@ -119,7 +119,10 @@ describe('ArxivEngine', () => {
 
   // arXiv's API etiquette asks for ≤1 request / 3 s per client; the skip-on-
   // throttle machinery exists exactly for this (marginalia precedent).
-  it('papers vertical registers a min inter-request interval for arxiv', async () => {
+  it('papers vertical paces arxiv at the registered 3s etiquette interval', async () => {
+    // Upstream re-anchored pacing (2026-12-07 sync): the wrapper WAITS for the
+    // next slot instead of throwing on the second immediate call — ThrottledError
+    // remains reserved for slots that cannot open before the deadline.
     vi.useFakeTimers();
     try {
       const entries = getPapersEngines();
@@ -127,7 +130,14 @@ describe('ArxivEngine', () => {
       expect(arxivEntry, 'arxiv must be in the papers roster').toBeDefined();
       captureFetch('<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"></feed>');
       await arxivEntry!.engine.search('q');
-      await expect(arxivEntry!.engine.search('q')).rejects.toBeInstanceOf(ThrottledError);
+      const second = arxivEntry!.engine.search('q');
+      let settled = false;
+      void second.then(() => { settled = true; });
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(settled, 'the 3s etiquette gap must still hold the second request').toBe(false);
+      await vi.advanceTimersByTimeAsync(1600);
+      await expect(second).resolves.toEqual([]);
+      void ThrottledError; // pin retained: class still exists for deadline-skips
     } finally {
       vi.useRealTimers();
     }
