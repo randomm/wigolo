@@ -12,6 +12,8 @@ import { exploreInParallel } from './branch-exploration.js';
 import type { RawSearchResult, SearchEngineOptions } from '../types.js';
 import { getExtractProvider } from '../providers/extract-provider.js';
 import { truncateSmartly } from '../search/truncate.js';
+import { lookupEnrichmentCache } from '../search/enrich-cache.js';
+import { hasTemporalIntent } from '../search/core/recency-boost.js';
 import { cacheContent } from '../cache/store.js';
 import { getEmbeddingService } from '../embedding/embed.js';
 import { checkSamplingSupport, type SamplingCapableServer } from '../search/sampling.js';
@@ -233,7 +235,15 @@ export async function runResearchPipeline(
     const toFetch = urlKept.slice(0, maxSources + buffer);
 
     // Phase 4: Fetch the buffered candidate set in parallel
-    const fetchedAll: ResearchSource[] = await fetchSources(router, toFetch);
+    const fetchedAll: ResearchSource[] = await fetchSources(
+      router,
+      toFetch,
+      {
+        temporal:
+          hasTemporalIntent(input.question) || subQueries.some((q) => hasTemporalIntent(q)),
+        forceRefresh: input.force_refresh ?? false,
+      },
+    );
 
     // Shell-completeness exclusion — a capture the fetch tier labeled a shell
     // (nav-only / app-shell / challenge interstitial that never rendered real
@@ -409,9 +419,30 @@ interface MergedResult {
 async function fetchSources(
   router: SmartRouter,
   merged: MergedResult[],
+  opts: { temporal: boolean; forceRefresh: boolean },
 ): Promise<ResearchSource[]> {
   const fetchPromises = merged.map(async (result): Promise<ResearchSource> => {
     try {
+      // Enrichment cache read (fork feature): serve an eligible url_cache row
+      // without any router call; the row was embedded at write time, so no
+      // re-embedding and no cache re-write on a serve. Same char cap as the
+      // fresh path. force_refresh opts out (mirrors search/fetch).
+      if (!opts.forceRefresh) {
+        const hit = lookupEnrichmentCache(result.url, { temporal: opts.temporal });
+        if (hit) {
+          return {
+            url: result.url,
+            title: result.title,
+            markdown_content: truncateSmartly(hit.markdown, PER_SOURCE_CHAR_CAP),
+            relevance_score: result.relevance_score,
+            fetched: true,
+            content_cached: true,
+            content_cached_at: hit.cachedAt,
+            ...(hit.stale ? { content_stale: true } : {}),
+          };
+        }
+      }
+
       const raw = await Promise.race([
         router.fetch(result.url, { renderJs: 'auto' }),
         new Promise<never>((_, reject) =>
