@@ -75,6 +75,17 @@ export function capMergedPageReads(input: SearchInput, results: SearchResultItem
 }
 
 export function withoutReadOutcome(r: SearchResultItem): SearchResultItem {
-  const { markdown_content, fetch_failed, content_truncated, content_from_snippet, ...rest } = r;
+  // halo: cache provenance travels with the body it describes — strip it alongside
+  // the read-outcome fields upstream strips here.
+  const {
+    markdown_content,
+    fetch_failed,
+    content_truncated,
+    content_from_snippet,
+    content_cached,
+    content_cached_at,
+    content_stale,
+    ...rest
+  } = r;
   return copyScript(rest, r);
 }

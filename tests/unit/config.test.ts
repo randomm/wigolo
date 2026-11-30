@@ -77,6 +77,20 @@ describe('config', () => {
     expect(config.validateLinks).toBe(false);
   });
 
+  it('enrichment cache knobs: defaults, zero, and override', () => {
+    // WHY: the two-tier enrichment cache reads (search enrichment + research
+    // source gathering) are tuned by these; 0 is a LEGAL disable value for
+    // the temporal tier and must not fall back to the default.
+    expect(getConfig().enrichTemporalMaxAgeMin).toBe(15);
+    expect(getConfig().enrichEvergreenStaleGraceHours).toBe(24);
+
+    process.env.WIGOLO_ENRICH_TEMPORAL_MAX_AGE_MIN = '0';
+    process.env.WIGOLO_ENRICH_EVERGREEN_STALE_GRACE_HOURS = '72';
+    resetConfig();
+    expect(getConfig().enrichTemporalMaxAgeMin).toBe(0);
+    expect(getConfig().enrichEvergreenStaleGraceHours).toBe(72);
+  });
+
   it('reads auth paths', () => {
     process.env.WIGOLO_AUTH_STATE_PATH = '/tmp/state.json';
     process.env.WIGOLO_CHROME_PROFILE_PATH = '/tmp/chrome';
