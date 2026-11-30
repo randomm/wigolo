@@ -111,6 +111,14 @@ describe('lookupEnrichmentCache', () => {
     expect(lookupEnrichmentCache('https://example.com/page', { temporal: false })).toBeNull();
   });
 
+  it('store failure fails open to a miss (never kills the live path)', () => {
+    getCachedMock.mockImplementation(() => {
+      throw new Error('SQLITE misconfigured');
+    });
+    expect(lookupEnrichmentCache('https://example.com/page', { temporal: false })).toBeNull();
+    expect(lookupEnrichmentCache('https://example.com/page', { temporal: true })).toBeNull();
+  });
+
   it('missing row is a miss', () => {
     getCachedMock.mockReturnValue(null);
     expect(lookupEnrichmentCache('https://example.com/page', { temporal: false })).toBeNull();

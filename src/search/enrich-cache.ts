@@ -33,39 +33,50 @@ export interface EnrichCacheHit {
  * serves it (`isCacheUsable` does not read `fetchedAt`).
  *
  * Synchronous SQLite read on the enrichment hot path: one prepared lookup per
- * URL via the existing store accessor, no router, no embedding.
+ * URL via the existing store accessor, no router, no embedding. A store
+ * failure (e.g. the DB handle is not ready) fails open to a miss — the cache
+ * read is an optimization and must never kill the live path or surface as a
+ * fetch error.
  */
 export function lookupEnrichmentCache(
   url: string,
   opts: { temporal: boolean },
 ): EnrichCacheHit | null {
-  const row = getCachedContent(url);
-  if (!row) return null;
-  if (!row.markdown || row.markdown.trim().length === 0) return null;
-  if (row.contentCompleteness?.level === 'shell') return null;
+  try {
+    const row = getCachedContent(url);
+    if (!row) return null;
+    if (!row.markdown || row.markdown.trim().length === 0) return null;
+    if (row.contentCompleteness?.level === 'shell') return null;
 
-  const config = getConfig();
+    const config = getConfig();
 
-  if (opts.temporal) {
-    const maxAgeMin = config.enrichTemporalMaxAgeMin;
-    if (maxAgeMin <= 0) return null;
-    const usable = isCacheUsable(row, { staleMaxSeconds: 0 });
-    if (!usable.usable || usable.stale) return null;
-    const fetchedMs = Date.parse(row.fetchedAt);
-    if (Number.isNaN(fetchedMs)) return null;
-    if (Date.now() - fetchedMs > maxAgeMin * 60_000) return null;
-    return { markdown: row.markdown, cachedAt: row.fetchedAt, stale: false };
-  }
+    if (opts.temporal) {
+      const maxAgeMin = config.enrichTemporalMaxAgeMin;
+      if (maxAgeMin <= 0) return null;
+      const usable = isCacheUsable(row, { staleMaxSeconds: 0 });
+      if (!usable.usable || usable.stale) return null;
+      const fetchedMs = Date.parse(row.fetchedAt);
+      if (Number.isNaN(fetchedMs)) return null;
+      if (Date.now() - fetchedMs > maxAgeMin * 60_000) return null;
+      return { markdown: row.markdown, cachedAt: row.fetchedAt, stale: false };
+    }
 
-  const usable = isCacheUsable(row, {
-    staleMaxSeconds: config.enrichEvergreenStaleGraceHours * 3600,
-  });
-  if (!usable.usable) return null;
-  if (usable.stale) {
-    log.debug('enrichment cache: serving stale-within-grace row', {
-      url,
-      fetchedAt: row.fetchedAt,
+    const usable = isCacheUsable(row, {
+      staleMaxSeconds: config.enrichEvergreenStaleGraceHours * 3600,
     });
+    if (!usable.usable) return null;
+    if (usable.stale) {
+      log.debug('enrichment cache: serving stale-within-grace row', {
+        url,
+        fetchedAt: row.fetchedAt,
+      });
+    }
+    return { markdown: row.markdown, cachedAt: row.fetchedAt, stale: usable.stale };
+  } catch (err) {
+    log.debug('enrichment cache lookup failed — falling through to live fetch', {
+      url,
+      error: err instanceof Error ? err.message : String(err),
+    });
+    return null;
   }
-  return { markdown: row.markdown, cachedAt: row.fetchedAt, stale: usable.stale };
 }
