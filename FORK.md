@@ -46,6 +46,9 @@ repros only. PRs require an explicit human decision each time.
 
 ## Divergences (all on `main`)
 
+**Current sync point (updated 2026-11-30):** upstream `main` @ tag `v0.3.2`
+(2026-11-23 release). `main` = that base + the fork commits documented below.
+
 ### ORT resource + egress-proxy hardening (from `halo/v0.3.1`, cherry-picked 2026-10-31)
 
 | File area | Change | Why | Merge-conflict risk |
@@ -95,8 +98,42 @@ upstream's own test caught it. After future rebases, re-check this line.
 Known upstream gaps found while debugging (candidates for issue reports, no PRs):
 1. `research` has no cache-bypass flag (`search` has `--force-refresh`); a
    poisoned local cache re-serves junk into synthesis indefinitely.
+   **Closed in our fork 2026-11-30** by the enrichment cache-read work
+   (PR #30): `research` gained `force_refresh`, and cache serves refuse
+   shell-labelled, blank, and budget-clipped rows. Still open upstream.
 2. `hasTemporalIntent` misses "current stable <X> version" → no recency boost;
    stale v5/v6 release pages rank ~0.94 for current-version queries.
+
+### Enrichment cache reads — intent-keyed two-tier serving (PR #30, fork-only feature, 2026-11-30)
+
+Upstream's enrichment paths are write-only against `url_cache`: the search
+result-enrichment stage and research source gathering fetch every candidate
+live on every run, while the `fetch` tool already gates on cached copies.
+This feature adds the missing reads, tiered by the query's temporal shape —
+no upstream equivalent exists, so **conflicts in these files are ours to
+resolve, not to cede**: a merge that silently drops the cache-first read
+reintroduces the re-fetch-on-every-run waste with no test failure upstream.
+
+| File area | Change | Why | Merge-conflict risk |
+|---|---|---|---|
+| `src/search/enrich-cache.ts` (new) | `lookupEnrichmentCache(url, {temporal})`: two-tier gate shared by both enrichment writers; refuses shell/blank/budget-clipped (`enrichTruncated`) rows; fails open on store errors | single policy point for both callers | none (new file) |
+| `src/search/content-fetch.ts` | `doFetchAndExtract` consults the cache before the router; stamp loop propagates `content_cached`/`content_cached_at`/`content_stale`; cache writer marks budget-clipped rows | repeat candidates serve without router call or re-embed | **high — active upstream enrichment file; every hunk of the cache-first branch must survive rebases** |
+| `src/research/pipeline.ts` | `fetchSources` serves eligible rows before the router race; honors `force_refresh`; writer marks budget-clipped rows | research stops refetching sources it already holds | **high — upstream iterates on research pipeline structure often** |
+| `src/search/core/core-provider.ts` + `src/search/legacy/searxng-orchestrator.ts` | pass `temporal: hasTemporalIntent(…)` into the fetch ctx | intent signal comes from the same predicate ranking already trusts | medium — core-provider has two other fork hunks already |
+| `src/cache/store.ts` | `parseUtcTimestamp` exported; `cacheContent` gained optional `extraMetadata` third arg | zone-less UTC timestamps must not be `Date.parse`d (host-offset bug caught in review); clipped-row marking needs metadata from writers | medium — store is a hub file |
+| `src/config.ts` + `src/types.ts` + `src/server/tool-schemas.ts` + `src/instructions.ts` | two `WIGOLO_ENRICH_*` knobs; provenance fields; `research.force_refresh` schema + guidance | operator control + agent-visible contract | low–medium |
+| `docs/configuration.md`, `docs/tools.md`, `CHANGELOG.md` | user-facing docs for the above | — | low |
+| `tests/unit/search/enrich-cache.test.ts` (new), `tests/unit/research/pipeline-enrich-cache.test.ts` (new), `content-fetch.test.ts`, `config.test.ts` | tier matrix, pinned-TZ zone-less-age tests, truncation parity, fail-open | locks the contract across rebases | none (new files) |
+
+After any rebase touching `content-fetch.ts` or `pipeline.ts`, run:
+`npx vitest run tests/unit/search/enrich-cache.test.ts tests/unit/research/pipeline-enrich-cache.test.ts tests/unit/search/content-fetch.test.ts`
+
+Owner decision (noni `2026-11-30-enrichment-cache-approach`): Approach A —
+staleness is subject-matter-dependent, and the query's temporal shape is the
+signal ranking already trusts (same predicate as `recency-boost`), so no new
+classification machinery. Design:
+`docs/superpowers/specs/2026-11-30-enrichment-cache-read-design.md`; plan:
+`docs/superpowers/plans/2026-11-30-enrichment-cache-read.md`.
 
 ## Local runtime (outside the repo — not part of any merge)
 
