@@ -192,7 +192,16 @@ async function doFetchAndExtract(
   });
 
   try {
-    cacheContent(raw, extraction);
+    // Mark rows clipped by the caller's extraction budget so the enrichment
+    // cache never replays them as complete pages (the fetch tool keeps rows
+    // canonical-full; these two writers are the budgeted exceptions).
+    cacheContent(
+      raw,
+      extraction,
+      extraction.markdown.length >= ctx.contentMaxChars
+        ? { enrichTruncated: true }
+        : undefined,
+    );
   } catch (err) {
     log.warn('failed to cache search result', { url, error: String(err) });
   }

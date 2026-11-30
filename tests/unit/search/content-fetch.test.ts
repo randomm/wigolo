@@ -2,8 +2,9 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { SearchResultItem, RawFetchResult, ExtractionResult } from '../../../src/types.js';
 import type { SmartRouter } from '../../../src/fetch/router.js';
 
+const cacheWriteMock = vi.fn();
 vi.mock('../../../src/cache/store.js', () => ({
-  cacheContent: vi.fn(),
+  cacheContent: (...args: unknown[]) => cacheWriteMock(...args),
 }));
 
 const embedState = {
@@ -967,5 +968,40 @@ describe('fetchContentForResults — enrichment cache', () => {
 
     expect(enrichState.lookup).not.toHaveBeenCalled();
     expect(router.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('stamps enrichTruncated when the extraction hit the caller budget', async () => {
+    // A listing search with a tiny content_max_chars must NOT leave a
+    // budget-clipped body in url_cache looking like a complete page: the
+    // writer marks the row so the enrichment cache refuses to serve it.
+    extractMock.mockImplementation(async (_html, url) => ({
+      title: `T-${url}`,
+      markdown: 'y'.repeat(40),
+      metadata: {},
+      links: [],
+      images: [],
+      extractor: 'defuddle' as const,
+    }));
+    const router = {
+      fetch: vi.fn(async (url: string) => makeRaw(url)),
+    } as unknown as SmartRouter;
+    const results = [makeResult('https://a.com/1')];
+
+    await fetchContentForResults(results, router, baseCtx({ contentMaxChars: 20 }));
+
+    expect(cacheWriteMock).toHaveBeenCalledTimes(1);
+    expect(cacheWriteMock.mock.calls[0][2]).toEqual({ enrichTruncated: true });
+  });
+
+  it('does not mark the row when the extraction fits the budget', async () => {
+    const router = {
+      fetch: vi.fn(async (url: string) => makeRaw(url)),
+    } as unknown as SmartRouter;
+    const results = [makeResult('https://a.com/1')];
+
+    await fetchContentForResults(results, router, baseCtx());
+
+    expect(cacheWriteMock).toHaveBeenCalledTimes(1);
+    expect(cacheWriteMock.mock.calls[0][2]).toBeUndefined();
   });
 });

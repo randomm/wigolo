@@ -458,7 +458,11 @@ async function fetchSources(
       const truncated = truncateSmartly(extraction.markdown, PER_SOURCE_CHAR_CAP);
 
       try {
-        cacheContent(raw, extraction);
+        cacheContent(
+          raw,
+          extraction,
+          extraction.markdown.length >= 30000 ? { enrichTruncated: true } : undefined,
+        );
       } catch (err) {
         log.warn('failed to cache research source', { url: result.url, error: String(err) });
       }

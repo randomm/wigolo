@@ -1,4 +1,4 @@
-import { getCachedContent, isCacheUsable } from '../cache/store.js';
+import { getCachedContent, isCacheUsable, parseUtcTimestamp } from '../cache/store.js';
 import { getConfig } from '../config.js';
 import { createLogger } from '../logger.js';
 
@@ -47,6 +47,14 @@ export function lookupEnrichmentCache(
     if (!row) return null;
     if (!row.markdown || row.markdown.trim().length === 0) return null;
     if (row.contentCompleteness?.level === 'shell') return null;
+    // Rows written under an extraction budget (the enrichment writers clip to
+    // the caller's content_max_chars) must never replay as a complete page.
+    try {
+      const meta = JSON.parse(row.metadata || '{}') as Record<string, unknown>;
+      if (meta?.enrichTruncated === true) return null;
+    } catch {
+      // Unparseable metadata is not evidence of truncation — do not block.
+    }
 
     const config = getConfig();
 
@@ -55,7 +63,10 @@ export function lookupEnrichmentCache(
       if (maxAgeMin <= 0) return null;
       const usable = isCacheUsable(row, { staleMaxSeconds: 0 });
       if (!usable.usable || usable.stale) return null;
-      const fetchedMs = Date.parse(row.fetchedAt);
+      // Store rows carry zone-less "YYYY-MM-DD HH:MM:SS" UTC — the store's
+      // parseUtcTimestamp re-attaches the marker bare Date.parse would read
+      // as local time (shifting age by the host UTC offset).
+      const fetchedMs = parseUtcTimestamp(row.fetchedAt);
       if (Number.isNaN(fetchedMs)) return null;
       if (Date.now() - fetchedMs > maxAgeMin * 60_000) return null;
       return { markdown: row.markdown, cachedAt: row.fetchedAt, stale: false };

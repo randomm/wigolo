@@ -7,6 +7,12 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 const getCachedMock = vi.fn();
 vi.mock('../../../src/cache/store.js', () => ({
   getCachedContent: (url: string) => getCachedMock(url),
+  parseUtcTimestamp: (value: string) => {
+    const normalized = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(value)
+      ? `${value.replace(' ', 'T')}Z`
+      : value;
+    return new Date(normalized).getTime();
+  },
   isCacheUsable: (
     row: { expiresAt: string | null },
     opts: { staleMaxSeconds?: number },
@@ -135,6 +141,52 @@ describe('lookupEnrichmentCache', () => {
   it('unparseable fetchedAt: temporal misses, evergreen still serves', () => {
     getCachedMock.mockReturnValue(row({ fetchedAt: 'not-a-date' }));
     expect(lookupEnrichmentCache('https://example.com/page', { temporal: true })).toBeNull();
+    expect(lookupEnrichmentCache('https://example.com/page', { temporal: false })).not.toBeNull();
+  });
+
+  // Real store rows carry `fetched_at` from `toIsoSeconds` as zone-less
+  // "YYYY-MM-DD HH:MM:SS" UTC (src/cache/store.ts). Bare Date.parse reads that
+  // as LOCAL time and shifts every age by the host UTC offset — the store's
+  // parseUtcTimestamp exists for exactly this. Pinned TZs so these fail on
+  // any host with the naive parse: +02:00 exposes age-inflation (a fresh row
+  // reads ancient → temporal tier silently dead), -05:00 exposes
+  // age-negative (stale rows served as fresh-unflagged — the spec anti-goal).
+  const withTz = (tz: string, fn: () => void) => {
+    const prev = process.env.TZ;
+    process.env.TZ = tz;
+    try {
+      fn();
+    } finally {
+      process.env.TZ = prev;
+    }
+  };
+  const zoneless = (msAgo: number) =>
+    new Date(Date.now() - msAgo).toISOString().replace('T', ' ').slice(0, 19);
+
+  it('temporal: zone-less fresh row is fresh on a UTC+2 host', () => {
+    withTz('Europe/Helsinki', () => {
+      getCachedMock.mockReturnValue(row({ fetchedAt: zoneless(2 * MIN) }));
+      const hit = lookupEnrichmentCache('https://example.com/page', { temporal: true });
+      expect(hit).not.toBeNull();
+      expect(hit!.stale).toBe(false);
+    });
+  });
+
+  it('temporal: zone-less 30-min-old row misses on a UTC-5 host (no negative age)', () => {
+    withTz('America/New_York', () => {
+      getCachedMock.mockReturnValue(row({ fetchedAt: zoneless(30 * MIN) }));
+      expect(lookupEnrichmentCache('https://example.com/page', { temporal: true })).toBeNull();
+    });
+  });
+
+  it('rows written under an extraction budget (enrichTruncated) are never served', () => {
+    getCachedMock.mockReturnValue(row({ metadata: JSON.stringify({ enrichTruncated: true }) }));
+    expect(lookupEnrichmentCache('https://example.com/page', { temporal: false })).toBeNull();
+    expect(lookupEnrichmentCache('https://example.com/page', { temporal: true })).toBeNull();
+  });
+
+  it('unparseable row metadata does not block serving', () => {
+    getCachedMock.mockReturnValue(row({ metadata: '{not json' }));
     expect(lookupEnrichmentCache('https://example.com/page', { temporal: false })).not.toBeNull();
   });
 });
