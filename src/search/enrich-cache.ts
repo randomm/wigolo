@@ -1,0 +1,71 @@
+import { getCachedContent, isCacheUsable } from '../cache/store.js';
+import { getConfig } from '../config.js';
+import { createLogger } from '../logger.js';
+
+const log = createLogger('search');
+
+/** A cache row the caller may serve as enrichment content. */
+export interface EnrichCacheHit {
+  markdown: string;
+  /** `fetchedAt` of the served row (ISO UTC) — surfaced as content_cached_at. */
+  cachedAt: string;
+  /** True when an evergreen serve was already past `expiresAt` (grace window). */
+  stale: boolean;
+}
+
+/**
+ * Intent-keyed two-tier cache lookup shared by the search enrichment stage
+ * (`content-fetch.ts`) and research source gathering (`research/pipeline.ts`).
+ * Both wrote `url_cache` but never read it, so repeat candidates were
+ * re-fetched/re-rendered on every run.
+ *
+ * Tiers, chosen by the CALLER from `hasTemporalIntent` of the query set:
+ *  - temporal: only a row that is usable-and-not-stale AND younger than
+ *    `enrichTemporalMaxAgeMin` may serve. 0 disables the tier (always miss).
+ *  - evergreen: any row `isCacheUsable` accepts, including expired-within-
+ *    `enrichEvergreenStaleGraceHours` — served with `stale: true` so the
+ *    caller can flag provenance. Never silently old.
+ *
+ * Never served, on either tier: missing row, blank markdown (same class as
+ * the #27 empty-document fix), and `shell`-labelled captures (mirrors the
+ * fetch tool's gate). A temporal row with an unparseable `fetchedAt` misses —
+ * never trust an undated row where freshness is the point; evergreen still
+ * serves it (`isCacheUsable` does not read `fetchedAt`).
+ *
+ * Synchronous SQLite read on the enrichment hot path: one prepared lookup per
+ * URL via the existing store accessor, no router, no embedding.
+ */
+export function lookupEnrichmentCache(
+  url: string,
+  opts: { temporal: boolean },
+): EnrichCacheHit | null {
+  const row = getCachedContent(url);
+  if (!row) return null;
+  if (!row.markdown || row.markdown.trim().length === 0) return null;
+  if (row.contentCompleteness?.level === 'shell') return null;
+
+  const config = getConfig();
+
+  if (opts.temporal) {
+    const maxAgeMin = config.enrichTemporalMaxAgeMin;
+    if (maxAgeMin <= 0) return null;
+    const usable = isCacheUsable(row, { staleMaxSeconds: 0 });
+    if (!usable.usable || usable.stale) return null;
+    const fetchedMs = Date.parse(row.fetchedAt);
+    if (Number.isNaN(fetchedMs)) return null;
+    if (Date.now() - fetchedMs > maxAgeMin * 60_000) return null;
+    return { markdown: row.markdown, cachedAt: row.fetchedAt, stale: false };
+  }
+
+  const usable = isCacheUsable(row, {
+    staleMaxSeconds: config.enrichEvergreenStaleGraceHours * 3600,
+  });
+  if (!usable.usable) return null;
+  if (usable.stale) {
+    log.debug('enrichment cache: serving stale-within-grace row', {
+      url,
+      fetchedAt: row.fetchedAt,
+    });
+  }
+  return { markdown: row.markdown, cachedAt: row.fetchedAt, stale: usable.stale };
+}
