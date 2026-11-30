@@ -82,14 +82,18 @@ const ZONELESS_UTC_TIMESTAMP = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/;
 // that space-separated form as LOCAL time, which shifts every expiry
 // comparison by the host's UTC offset. Re-attach the UTC marker before
 // parsing; leave any other format untouched.
-function parseUtcTimestamp(value: string): number {
+export function parseUtcTimestamp(value: string): number {
   const normalized = ZONELESS_UTC_TIMESTAMP.test(value)
     ? `${value.replace(' ', 'T')}Z`
     : value;
   return new Date(normalized).getTime();
 }
 
-export function cacheContent(result: RawFetchResult, extraction: ExtractionResult): void {
+export function cacheContent(
+  result: RawFetchResult,
+  extraction: ExtractionResult,
+  extraMetadata?: Record<string, unknown>,
+): void {
   try {
     const db = getDatabase();
     const config = getConfig();
@@ -130,7 +134,11 @@ export function cacheContent(result: RawFetchResult, extraction: ExtractionResul
       title: extraction.title,
       markdown: extraction.markdown,
       rawHtml: result.html,
-      metadata: JSON.stringify(extraction.metadata),
+      metadata: JSON.stringify(
+        extraMetadata
+          ? { ...extraction.metadata, ...extraMetadata }
+          : extraction.metadata,
+      ),
       links: JSON.stringify(extraction.links),
       images: JSON.stringify(extraction.images),
       fetchMethod: result.method,

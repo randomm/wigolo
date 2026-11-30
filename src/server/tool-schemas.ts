@@ -446,6 +446,10 @@ export const RESEARCH_TOOL_SCHEMA = {
       type: 'boolean',
       description: 'Send progress notifications as each research phase completes',
     },
+    force_refresh: {
+      type: 'boolean',
+      description: 'Bypass the source-gathering cache: fetch every source live instead of serving eligible url_cache rows.',
+    },
     max_tokens_out: {
       type: 'number',
       description: "Token-budget cap on total output. Uses cl100k-base BPE; non-OpenAI tokenizer counts may drift ~5-15%. When both max_tokens_out and max_chars are set, max_tokens_out wins.",

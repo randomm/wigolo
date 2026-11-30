@@ -4,6 +4,7 @@
 
 ### Added
 - `WIGOLO_RERANK_API_FORMAT=cohere|tei` selects the remote reranker contract. `tei` speaks Text Embeddings Inference natively: `{query, texts}` in, a bare `[{index, score}]` array out, base URL at the TEI root (no `/v1`). Parsing is case-insensitive; an unknown value uses `cohere`.
+- Enrichment cache reads: the search result-enrichment stage and research source gathering now serve eligible `url_cache` rows instead of re-fetching pages they already hold. Queries with temporal intent ("latest", dates, news-shaped) only accept rows inside `WIGOLO_ENRICH_TEMPORAL_MAX_AGE_MIN` (default 15; `0` disables); evergreen queries accept rows up to `CACHE_TTL_CONTENT` + `WIGOLO_ENRICH_EVERGREEN_STALE_GRACE_HOURS` (default 24) and flag them `content_stale` (plus `content_cached`/`content_cached_at` on every serve). Shell-labelled and blank rows are never served; `force_refresh: true` (also new on `research`) bypasses.
 
 ## v0.3.2 — 2026-11-23
 

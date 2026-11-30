@@ -18,6 +18,7 @@ import { applyEvidenceDefault } from '../evidence.js';
 import { normalizeQueries, fanOutSearch, synthesizeIntent, expandIfSingle } from '../multi-query.js';
 import { filterByLanguageWithFallback } from '../language-filter.js';
 import { hasRecencyIntent } from '../reranker/recency.js';
+import { hasTemporalIntent } from '../core/recency-boost.js';
 import { cacheSearchResults, getCachedSearchResults } from '../../cache/store.js';
 import { fetchContentForResults } from '../content-fetch.js';
 import { getConfig } from '../../config.js';
@@ -343,6 +344,9 @@ export async function runSearxngSearch(
         fetchTimeoutMs,
         totalDeadline: start + totalTimeoutMs,
         forceRefresh: input.force_refresh ?? false,
+        temporal: hasTemporalIntent(
+          Array.isArray(input.query) ? input.query.join(' ') : input.query,
+        ),
         maxFetches: input.max_fetches,
       });
       fetchElapsed = Date.now() - fetchStart;
@@ -572,6 +576,9 @@ export async function runSearxngSearch(
       fetchTimeoutMs,
       totalDeadline: start + totalTimeoutMs,
       forceRefresh: input.force_refresh ?? false,
+      temporal: hasTemporalIntent(
+        Array.isArray(input.query) ? input.query.join(' ') : input.query,
+      ),
       maxFetches: input.max_fetches,
     });
     fetchElapsed = Date.now() - fetchStart;

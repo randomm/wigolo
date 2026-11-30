@@ -3,6 +3,7 @@ import { type SmartRouter, isAntiBotTlsFirstUrl } from '../fetch/router.js';
 import { getConfig } from '../config.js';
 import { getExtractProvider } from '../providers/extract-provider.js';
 import { cacheContent } from '../cache/store.js';
+import { lookupEnrichmentCache } from './enrich-cache.js';
 import { getEmbeddingService } from '../embedding/embed.js';
 import { truncateSmartly } from './truncate.js';
 import { createLogger } from '../logger.js';
@@ -17,6 +18,10 @@ export interface FetchContentContext {
   fetchTimeoutMs: number;
   totalDeadline: number;
   forceRefresh: boolean;
+  /** True when any dispatched query has temporal intent
+   *  (`hasTemporalIntent`): the enrichment cache then serves only rows
+   *  inside the fresh window. Evergreen callers pass false. */
+  temporal: boolean;
   maxFetches?: number;
   /** Fetch-stage wall-clock budget in ms. When absent, behavior is equivalent
    *  to today's legacy path: no stage timer, per-URL timeoutSignal is the
@@ -60,6 +65,10 @@ export interface FetchContentContext {
 interface SingleFetch {
   content?: string;
   error?: string;
+  /** Cache-serve provenance, propagated onto the result by the stamp loop. */
+  cached?: boolean;
+  cachedAt?: string;
+  stale?: boolean;
 }
 
 /**
@@ -153,7 +162,24 @@ async function doFetchAndExtract(
   router: SmartRouter,
   ctx: FetchContentContext,
   signal: AbortSignal,
-): Promise<string> {
+): Promise<SingleFetch> {
+  // Enrichment cache read (fork feature): a usable url_cache row serves
+  // without any router call and without re-embedding (the row was embedded
+  // at write time). force_refresh opts out. Same truncation as fresh content.
+  if (!ctx.forceRefresh) {
+    const hit = lookupEnrichmentCache(url, { temporal: ctx.temporal });
+    if (hit) {
+      return {
+        content: ctx.maxContentChars !== undefined
+          ? truncateSmartly(hit.markdown, ctx.maxContentChars)
+          : hit.markdown,
+        cached: true,
+        cachedAt: hit.cachedAt,
+        stale: hit.stale,
+      };
+    }
+  }
+
   const raw = await router.fetch(url, {
     renderJs: renderModeFor(ctx),
     signal,
@@ -166,7 +192,16 @@ async function doFetchAndExtract(
   });
 
   try {
-    cacheContent(raw, extraction);
+    // Mark rows clipped by the caller's extraction budget so the enrichment
+    // cache never replays them as complete pages (the fetch tool keeps rows
+    // canonical-full; these two writers are the budgeted exceptions).
+    cacheContent(
+      raw,
+      extraction,
+      extraction.markdown.length >= ctx.contentMaxChars
+        ? { enrichTruncated: true }
+        : undefined,
+    );
   } catch (err) {
     log.warn('failed to cache search result', { url, error: String(err) });
   }
@@ -180,9 +215,11 @@ async function doFetchAndExtract(
     log.debug('embedding hook skipped for search result', { error: String(err) });
   }
 
-  return ctx.maxContentChars !== undefined
-    ? truncateSmartly(extraction.markdown, ctx.maxContentChars)
-    : extraction.markdown;
+  return {
+    content: ctx.maxContentChars !== undefined
+      ? truncateSmartly(extraction.markdown, ctx.maxContentChars)
+      : extraction.markdown,
+  };
 }
 
 async function fetchOne(
@@ -207,8 +244,7 @@ async function fetchOne(
   work.catch(() => {});
 
   try {
-    const content = await Promise.race([work, abortRejection(signal)]);
-    return { content };
+    return await Promise.race([work, abortRejection(signal)]);
   } catch (err) {
     const msg = reasonToFlag(err);
     log.debug('content fetch failed', { url, error: msg });
@@ -317,7 +353,7 @@ export async function fetchContentForResults(
     let totalCharsUsed = 0;
     for (let i = 0; i < fetchTargets.length; i++) {
       const result = fetchTargets[i];
-      const { content, error } = fetched[i];
+      const { content, error, cached, cachedAt, stale } = fetched[i];
 
       if (error) {
         result.fetch_failed = error;
@@ -348,6 +384,11 @@ export async function fetchContentForResults(
 
       totalCharsUsed += out.length;
       result.markdown_content = out;
+      if (cached) {
+        result.content_cached = true;
+        if (cachedAt !== undefined) result.content_cached_at = cachedAt;
+        if (stale) result.content_stale = true;
+      }
     }
   } finally {
     if (stageTimer !== undefined) clearTimeout(stageTimer);

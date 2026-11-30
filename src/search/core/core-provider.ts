@@ -761,6 +761,7 @@ export class CoreSearchProvider implements SearchProvider {
           stageBudgetMs: isDeep ? config.searchStageBudgetDeepMs : config.searchStageBudgetBalancedMs,
           totalDeadline: start + config.searchTotalTimeoutMs,
           forceRefresh: input.force_refresh ?? false,
+          temporal: queries.some((q) => hasTemporalIntent(q)),
           maxFetches: input.max_fetches,
           candidateCount,
           narrowSetBudgetMs: config.searchNarrowSetBudgetMs || undefined,
