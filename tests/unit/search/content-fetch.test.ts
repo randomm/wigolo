@@ -6,11 +6,24 @@ vi.mock('../../../src/cache/store.js', () => ({
   cacheContent: vi.fn(),
 }));
 
+const embedState = {
+  available: false,
+  embedAsync: vi.fn(),
+};
 vi.mock('../../../src/embedding/embed.js', () => ({
   getEmbeddingService: () => ({
-    isAvailable: () => false,
-    embedAsync: vi.fn(),
+    isAvailable: () => embedState.available,
+    embedAsync: embedState.embedAsync,
   }),
+}));
+
+const enrichState: {
+  hit: { markdown: string; cachedAt: string; stale: boolean } | null;
+  lookup: ReturnType<typeof vi.fn>;
+} = { hit: null, lookup: vi.fn(() => null as unknown as null) };
+vi.mock('../../../src/search/enrich-cache.js', () => ({
+  lookupEnrichmentCache: (url: string, opts: { temporal: boolean }) =>
+    enrichState.lookup(url, opts) ?? null,
 }));
 
 const extractMock = vi.fn<(html: string, url: string, options?: unknown) => Promise<ExtractionResult>>();
@@ -55,6 +68,9 @@ function makeResult(url: string): SearchResultItem {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  embedState.available = false;
+  enrichState.hit = null;
+  enrichState.lookup = vi.fn(() => enrichState.hit);
   extractMock.mockImplementation(async (_html, url) => ({
     title: `T-${url}`,
     markdown: `# Body for ${url}`,
@@ -82,6 +98,7 @@ describe('fetchContentForResults — max_fetches cap', () => {
       fetchTimeoutMs: 5000,
       totalDeadline: Date.now() + 60000,
       forceRefresh: false,
+      temporal: false,
       maxFetches: 1,
     });
 
@@ -119,6 +136,7 @@ describe('fetchContentForResults — M16 backup behavior', () => {
       fetchTimeoutMs: 1000,
       totalDeadline: Date.now() + 60000,
       forceRefresh: false,
+      temporal: false,
       maxFetches: 1,
     });
 
@@ -150,6 +168,7 @@ describe('fetchContentForResults — M16 backup behavior', () => {
       fetchTimeoutMs: 5000,
       totalDeadline: Date.now() + 60000,
       forceRefresh: false,
+      temporal: false,
       maxFetches: 2,
     });
 
@@ -184,6 +203,7 @@ describe('fetchContentForResults — M16 backup behavior', () => {
       fetchTimeoutMs: 5000,
       totalDeadline: Date.now() + 60000,
       forceRefresh: false,
+      temporal: false,
       maxFetches: 2,
     });
 
@@ -221,6 +241,7 @@ describe('fetchContentForResults — M16 backup behavior', () => {
       fetchTimeoutMs: 5000,
       totalDeadline: Date.now() - 1,
       forceRefresh: false,
+      temporal: false,
       maxFetches: 2,
     });
 
@@ -262,6 +283,7 @@ describe('fetchContentForResults — M16 backup behavior', () => {
       fetchTimeoutMs: 5000,
       totalDeadline: Date.now() + 60000,
       forceRefresh: false,
+      temporal: false,
       maxFetches: cap,
     });
 
@@ -319,6 +341,7 @@ describe('fetchContentForResults — M16 backup behavior', () => {
       fetchTimeoutMs: 5000,
       totalDeadline: Date.now() + 60000,
       forceRefresh: false,
+      temporal: false,
       maxFetches: cap,
     });
 
@@ -352,6 +375,7 @@ describe('fetchContentForResults — stage budget abort orchestration', () => {
     fetchTimeoutMs: 5000,
     totalDeadline: Date.now() + 30000,
     forceRefresh: false,
+    temporal: false,
     stageBudgetMs: 4000,
     ...over,
   });
@@ -496,6 +520,7 @@ describe('fetchContentForResults — anti-bot/TLS-first per-URL budget', () => {
     fetchTimeoutMs: 3000,
     totalDeadline: Date.now() + 30000,
     forceRefresh: false,
+    temporal: false,
     stageBudgetMs: 6000,
     ...over,
   });
@@ -584,6 +609,7 @@ describe('fetchContentForResults — narrow-set budget scaling', () => {
     fetchTimeoutMs: 2000, // small base per-URL budget
     totalDeadline: Date.now() + 30000,
     forceRefresh: false,
+    temporal: false,
     stageBudgetMs: 8000,
     narrowSetBudgetMs: 6000,
     ...over,
@@ -673,6 +699,7 @@ describe('fetchContentForResults — snippet fallback on timeout', () => {
     fetchTimeoutMs: 2000,
     totalDeadline: Date.now() + 30000,
     forceRefresh: false,
+    temporal: false,
     stageBudgetMs: 6000,
     snippetFallback: true,
     ...over,
@@ -785,6 +812,7 @@ describe('fetchContentForResults — narrow-set browser-render escalation', () =
     fetchTimeoutMs: 5000,
     totalDeadline: Date.now() + 30000,
     forceRefresh: false,
+    temporal: false,
     stageBudgetMs: 8000,
     ...over,
   });
@@ -845,5 +873,99 @@ describe('fetchContentForResults — narrow-set browser-render escalation', () =
     expect(results[0].fetch_failed).toBe('timeout');
     expect(results[0].markdown_content).toBe('real snippet evidence');
     expect(results[0].content_from_snippet).toBe(true);
+  });
+});
+
+// --- enrichment cache reads (fork feature, spec 2026-11-30) ---
+//
+// WHY: the enrichment stage wrote url_cache but never read it, so a page
+// fetched minutes ago was re-fetched and (on the narrow-set path) re-rendered
+// for every query that surfaced it again. The stage must consult
+// lookupEnrichmentCache before touching the router, stamp provenance flags,
+// and skip embedding on a serve (the row was embedded at write time).
+
+describe('fetchContentForResults — enrichment cache', () => {
+  function baseCtx(over: Record<string, unknown> = {}) {
+    return {
+      contentMaxChars: 1000,
+      maxTotalChars: 10000,
+      fetchTimeoutMs: 5000,
+      totalDeadline: Date.now() + 60000,
+      forceRefresh: false,
+      temporal: false,
+      ...over,
+    };
+  }
+
+  it('serves a cache hit without any router call, stamps provenance, skips embedding', async () => {
+    enrichState.hit = { markdown: 'cached body text', cachedAt: '2026-11-30T10:00:00.000Z', stale: false };
+    embedState.available = true;
+    const router = { fetch: vi.fn() } as unknown as SmartRouter;
+    const results = [makeResult('https://a.com/1')];
+
+    await fetchContentForResults(results, router, baseCtx({ temporal: true }));
+
+    expect(router.fetch).not.toHaveBeenCalled();
+    expect(enrichState.lookup).toHaveBeenCalledWith('https://a.com/1', { temporal: true });
+    expect(results[0].markdown_content).toBe('cached body text');
+    expect(results[0].content_cached).toBe(true);
+    expect(results[0].content_cached_at).toBe('2026-11-30T10:00:00.000Z');
+    expect(results[0].content_stale).toBeUndefined();
+    expect(embedState.embedAsync).not.toHaveBeenCalled();
+  });
+
+  it('propagates the stale flag on a stale-within-grace evergreen serve', async () => {
+    enrichState.hit = { markdown: 'aging body', cachedAt: '2026-11-29T10:00:00.000Z', stale: true };
+    const router = { fetch: vi.fn() } as unknown as SmartRouter;
+    const results = [makeResult('https://a.com/1')];
+
+    await fetchContentForResults(results, router, baseCtx());
+
+    expect(results[0].content_stale).toBe(true);
+    expect(results[0].content_cached).toBe(true);
+  });
+
+  it('falls through to the live path on a miss (router fetched, cached + embedded)', async () => {
+    enrichState.hit = null;
+    embedState.available = true;
+    const router = {
+      fetch: vi.fn(async (url: string) => makeRaw(url)),
+    } as unknown as SmartRouter;
+    const results = [makeResult('https://a.com/1')];
+
+    await fetchContentForResults(results, router, baseCtx());
+
+    expect(router.fetch).toHaveBeenCalledTimes(1);
+    expect(results[0].markdown_content).toContain('# Body for');
+    expect(results[0].content_cached).toBeUndefined();
+    expect(embedState.embedAsync).toHaveBeenCalledTimes(1);
+  });
+
+  it('applies the same maxContentChars truncation to served markdown as to fresh content', async () => {
+    enrichState.hit = {
+      markdown: 'x'.repeat(500),
+      cachedAt: '2026-11-30T10:00:00.000Z',
+      stale: false,
+    };
+    const router = { fetch: vi.fn() } as unknown as SmartRouter;
+    const results = [makeResult('https://a.com/1')];
+
+    await fetchContentForResults(results, router, baseCtx({ maxContentChars: 50 }));
+
+    // Parity with the fresh path: byte-identical truncateSmartly output
+    // (head to maxChars + the marker; no paragraph break in this payload).
+    expect(results[0].markdown_content).toBe('x'.repeat(50) + '\n\n[... content truncated]');
+  });
+
+  it('forceRefresh skips the cache lookup entirely', async () => {
+    const router = {
+      fetch: vi.fn(async (url: string) => makeRaw(url)),
+    } as unknown as SmartRouter;
+    const results = [makeResult('https://a.com/1')];
+
+    await fetchContentForResults(results, router, baseCtx({ forceRefresh: true }));
+
+    expect(enrichState.lookup).not.toHaveBeenCalled();
+    expect(router.fetch).toHaveBeenCalledTimes(1);
   });
 });
