@@ -22,6 +22,7 @@ import { filterByLanguageWithFallback } from '../language-filter.js';
 import { hasRecencyIntent } from '../reranker/recency.js';
 import { buildSearchCacheKey, cacheSearchResults, getCachedSearchResults } from '../../cache/store.js';
 import { normaliseEngineList } from '../../util/engine-list.js';
+import { hasTemporalIntent } from '../core/recency-boost.js'; // halo: enrichment cache
 import { fetchContentForResults } from '../content-fetch.js';
 import { pageReadPlan } from '../page-read.js';
 import { getConfig } from '../../config.js';
@@ -121,8 +122,21 @@ export function legacyCacheKey(query: string | string[], input: SearchInput, mod
 }
 
 // A call that does not read pages must not get page text an earlier call stored.
-function withoutPageText(results: SearchResultItem[]): SearchResultItem[] {
-  return results.map(({ markdown_content, fetch_failed, content_truncated, content_from_snippet, ...rest }) => rest);
+export function withoutPageText(results: SearchResultItem[]): SearchResultItem[] {
+  // halo: the fork's enrichment cache stamps cache provenance next to the body;
+  // a non-reading call must get neither the text nor the provenance claim.
+  return results.map(
+    ({
+      markdown_content,
+      fetch_failed,
+      content_truncated,
+      content_from_snippet,
+      content_cached,
+      content_cached_at,
+      content_stale,
+      ...rest
+    }) => rest,
+  );
 }
 
 export async function runSearxngSearch(
@@ -387,6 +401,9 @@ export async function runSearxngSearch(
         fetchTimeoutMs,
         totalDeadline: start + totalTimeoutMs,
         forceRefresh: input.force_refresh ?? false,
+        temporal: hasTemporalIntent(
+          Array.isArray(input.query) ? input.query.join(' ') : input.query,
+        ),
         maxFetches: readPlan.limit,
       });
       fetchElapsed = Date.now() - fetchStart;
@@ -622,6 +639,9 @@ export async function runSearxngSearch(
       fetchTimeoutMs,
       totalDeadline: start + totalTimeoutMs,
       forceRefresh: input.force_refresh ?? false,
+      temporal: hasTemporalIntent(
+        Array.isArray(input.query) ? input.query.join(' ') : input.query,
+      ),
       maxFetches: readPlan.limit,
     });
     fetchElapsed = Date.now() - fetchStart;

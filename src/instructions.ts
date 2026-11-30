@@ -285,9 +285,10 @@ Key parameters:
 - include_domains / exclude_domains: scope.
 - schema: optional JSON Schema — structures the report.
 - stream: progress notifications per phase.
+- force_refresh: bypass the source-gathering cache (every source fetched live).
 - max_tokens_out / include_full_markdown / citation_format: budget + shape controls.
 
-Returns report (markdown with [N]), citations[], sources[], sub_queries[], depth, total_time_ms, sampling_supported, and \`brief\` with \`topics\`, \`highlights\`, \`key_findings\`, \`sections\` (overview.cross_references, comparison, gaps — gaps lists any named sub-entity research could not corroborate).`,
+Returns report (markdown with [N]), citations[], sources[], sub_queries[], depth, total_time_ms, sampling_supported, and \`brief\` with \`topics\`, \`highlights\`, \`key_findings\`, \`sections\` (overview.cross_references, comparison, gaps — gaps lists any named sub-entity research could not corroborate). Sources served from the local cache carry \`content_cached\`/\`content_cached_at\` (and \`content_stale\` when an evergreen query accepted a row past its expiry grace) — cite them like fresh ones; set force_refresh when freshness is the point (news, prices, release status).`,
 
   agent: `Natural-language data gathering across sources. Plans queries + URLs from a prompt, executes in parallel, optionally extracts structured fields, synthesizes. Full step transparency.
 

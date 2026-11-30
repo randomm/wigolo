@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { SearchInput, SearchResultItem } from '../../../src/types.js';
-import { stripMarkdownBodiesForAnswerMode } from '../../../src/search/legacy/searxng-orchestrator.js';
+import { stripMarkdownBodiesForAnswerMode, withoutPageText } from '../../../src/search/legacy/searxng-orchestrator.js';
 
 // stripMarkdownBodiesForAnswerMode drops per-result markdown_content when
 // the caller asked for synthesis (format='answer'/'stream_answer') and did NOT
@@ -62,5 +62,32 @@ describe('stripMarkdownBodiesForAnswerMode', () => {
     stripMarkdownBodiesForAnswerMode(input, results);
 
     expect(results[0].markdown_content).toBe(original);
+  });
+});
+
+// WHY: this is the legacy mirror of core-provider's strip. The fork's
+// enrichment cache stamps cache provenance (content_cached / content_cached_at
+// / content_stale) next to the body; a non-reading call must get neither the
+// text nor the claim that some earlier call served it from cache.
+describe('withoutPageText', () => {
+  const flagged = (): SearchResultItem => ({
+    ...makeResult(),
+    content_cached: true,
+    content_cached_at: '2026-11-30T10:00:00.000Z',
+    content_stale: true,
+  });
+
+  it('drops the body and the cache-provenance flags together', () => {
+    const [stripped] = withoutPageText([flagged()]);
+    expect(stripped.markdown_content).toBeUndefined();
+    expect(stripped.content_cached).toBeUndefined();
+    expect(stripped.content_cached_at).toBeUndefined();
+    expect(stripped.content_stale).toBeUndefined();
+  });
+
+  it('keeps the citation surface intact', () => {
+    const [stripped] = withoutPageText([flagged()]);
+    expect(stripped.url).toBe('https://example.com/r');
+    expect(stripped.snippet).toBe('s');
   });
 });

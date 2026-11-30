@@ -69,7 +69,17 @@ export function capMergedPageReads(input: SearchInput, results: SearchResultItem
       kept++;
       return r;
     }
-    const { markdown_content, fetch_failed, content_truncated, content_from_snippet, ...rest } = r;
+    // halo: cache provenance travels with the body it describes.
+    const {
+      markdown_content,
+      fetch_failed,
+      content_truncated,
+      content_from_snippet,
+      content_cached,
+      content_cached_at,
+      content_stale,
+      ...rest
+    } = r;
     return rest;
   });
 }

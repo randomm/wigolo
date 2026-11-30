@@ -122,8 +122,20 @@ async function raceDeadline(work: Promise<unknown>, deadline: number): Promise<v
   }
 }
 
+// halo: the fork's enrichment cache also stamps cache provenance next to the
+// body — a call that does not read pages must get neither the text nor the
+// claim that an earlier call served it from cache.
 function withoutPageText(item: SearchResultItem): SearchResultItem {
-  const { markdown_content, fetch_failed, content_truncated, content_from_snippet, ...rest } = item;
+  const {
+    markdown_content,
+    fetch_failed,
+    content_truncated,
+    content_from_snippet,
+    content_cached,
+    content_cached_at,
+    content_stale,
+    ...rest
+  } = item;
   return rest;
 }
 
@@ -734,6 +746,7 @@ export class CoreSearchProvider implements SearchProvider {
           stageBudgetMs: isDeep ? config.searchStageBudgetDeepMs : config.searchStageBudgetBalancedMs,
           totalDeadline,
           forceRefresh: input.force_refresh ?? false,
+          temporal: queries.some((q) => hasTemporalIntent(q)),
           maxFetches: readPlan.limit,
           candidateCount,
           narrowSetBudgetMs: config.searchNarrowSetBudgetMs || undefined,

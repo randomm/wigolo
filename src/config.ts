@@ -70,6 +70,14 @@ export interface Config {
   cacheTtlSearch: number;
   cacheTtlContent: number;
   fastStaleMaxHours: number;
+  /** Freshness ceiling (minutes) the temporal tier of the enrichment cache
+   *  accepts; consumed by search enrichment + research source gathering.
+   *  0 disables cache reads for temporal queries. */
+  enrichTemporalMaxAgeMin: number;
+  /** Grace (hours) beyond a row's expiresAt the evergreen tier of the
+   *  enrichment cache may still serve (stale-flagged); consumed by search
+   *  enrichment + research source gathering. */
+  enrichEvergreenStaleGraceHours: number;
   fastTimeoutMs: number;
   crawlConcurrency: number;
   crawlDelayMs: number;
@@ -824,6 +832,8 @@ export function getConfig(): Config {
     cacheTtlSearch: envInt('CACHE_TTL_SEARCH', 86400, settings, 'cacheTtlSearch'),
     cacheTtlContent: envInt('CACHE_TTL_CONTENT', 604800, settings, 'cacheTtlContent'),
     fastStaleMaxHours: envInt('WIGOLO_FAST_STALE_MAX_HOURS', 24, settings, 'fastStaleMaxHours'),
+    enrichTemporalMaxAgeMin: envInt('WIGOLO_ENRICH_TEMPORAL_MAX_AGE_MIN', 15, settings, 'enrichTemporalMaxAgeMin'),
+    enrichEvergreenStaleGraceHours: envInt('WIGOLO_ENRICH_EVERGREEN_STALE_GRACE_HOURS', 24, settings, 'enrichEvergreenStaleGraceHours'),
     fastTimeoutMs: envInt('WIGOLO_FAST_TIMEOUT_MS', 800, settings, 'fastTimeoutMs'),
     crawlConcurrency: envInt('CRAWL_CONCURRENCY', 2, settings, 'crawlConcurrency'),
     crawlDelayMs: envInt('CRAWL_DELAY_MS', 500, settings, 'crawlDelayMs'),

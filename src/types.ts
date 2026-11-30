@@ -582,6 +582,15 @@ export interface SearchResultItem {
   markdown_content?: string;
   fetch_failed?: string;
   content_truncated?: boolean;
+  /** True when `markdown_content` was served from `url_cache` by the
+   *  enrichment cache (search enrichment + research source gathering)
+   *  instead of a live fetch. Set only by the enrichment cache. */
+  content_cached?: boolean;
+  /** `fetchedAt` of the cached row the content came from (ISO UTC). */
+  content_cached_at?: string;
+  /** True when an evergreen query was served a cache row already past its
+   *  `expiresAt` but inside the stale grace window. */
+  content_stale?: boolean;
   /** True when `markdown_content` was populated from the result's own snippet
    * because the content fetch timed out. The failure is still recorded in
    * `fetch_failed`; this flag marks that the content is snippet-derived
@@ -795,6 +804,9 @@ export type ProgressCallback = (update: ProgressUpdate) => void | Promise<void>;
 
 export interface ResearchInput {
   question: string;
+  /** Skip the enrichment cache lookup for source gathering (live fetch
+   *  every source). Mirrors search/fetch force_refresh. */
+  force_refresh?: boolean;
   depth?: 'quick' | 'standard' | 'comprehensive';
   max_sources?: number;
   include_domains?: string[];
@@ -813,6 +825,11 @@ export interface ResearchSource {
   relevance_score: number;
   fetched: boolean;
   fetch_error?: string;
+  /** Cache-serve provenance flags set by the research source gathering when
+   *  the body came from `url_cache` (see SearchResultItem for semantics). */
+  content_cached?: boolean;
+  content_cached_at?: string;
+  content_stale?: boolean;
   /** Render-completeness label from the fetch (browser tier only). A `shell`
    * level excludes the source from the evidence set before synthesis. */
   content_completeness?: ContentCompleteness;

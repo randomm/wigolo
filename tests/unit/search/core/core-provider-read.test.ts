@@ -8,6 +8,14 @@ import { coerceFlags } from '../../../../src/cli/flag-bridge.js';
 const runV1Search = vi.fn();
 vi.mock('../../../../src/search/core/orchestrator.js', () => ({ runV1Search }));
 
+// Spy on the fork's enrichment-cache read so the read: 0 pin can prove the
+// enrichment stage — the only caller of lookupEnrichmentCache — never runs.
+const lookupEnrichMock = vi.fn(() => null as null);
+vi.mock('../../../../src/search/enrich-cache.js', () => ({
+  lookupEnrichmentCache: (url: string, opts: { temporal?: boolean }) =>
+    lookupEnrichMock(url, opts) ?? null,
+}));
+
 const { CoreSearchProvider } = await import('../../../../src/search/core/core-provider.js');
 
 // WHY: page reading is off by default, and the old switch read every result
@@ -837,5 +845,109 @@ describe('read on a cached row', () => {
     expect(r.data.results.every((x) => x.cached)).toBe(true);
     expect(router.fetch).not.toHaveBeenCalled();
     expect(withText(r.data.results)).toEqual([URLS[0]]);
+  });
+});
+
+// WHY (upstream v0.3.6 sync, Review Focus): with the fork's enrichment cache
+// in place, two read-gate contracts must hold: a call that reads no pages
+// must never consult the enrichment cache either, and an enrichment-served
+// body must count upstream as a settled read so the search cache replays it
+// instead of re-fetching.
+describe('read gate vs the enrichment cache', () => {
+  beforeEach(() => {
+    runV1Search.mockReset();
+    runV1Search.mockResolvedValue(dispatch());
+    lookupEnrichMock.mockClear();
+    lookupEnrichMock.mockReturnValue(null);
+  });
+
+  it('read: 0 never consults lookupEnrichmentCache', async () => {
+    const router = spyRouter();
+    const r = await new CoreSearchProvider().search(
+      { query: 'read zero never enriches', read: 0 },
+      { router } as never,
+    );
+    expect(r.ok).toBe(true);
+    expect(router.fetch).not.toHaveBeenCalled();
+    expect(lookupEnrichMock).not.toHaveBeenCalled();
+  });
+
+  it('read: 2 does consult it (control for the read: 0 pin)', async () => {
+    const router = spyRouter();
+    const r = await new CoreSearchProvider().search(
+      { query: 'read two consults enrich', read: 2 },
+      { router } as never,
+    );
+    expect(r.ok).toBe(true);
+    expect(lookupEnrichMock).toHaveBeenCalled();
+  });
+
+  it('an enrichment-served row (body + provenance flags) counts as a settled read on replay', async () => {
+    initDatabase(':memory:');
+    try {
+      cacheSearchResults(
+        buildSearchCacheKey('enrich served row', { search_depth: 'balanced', reranker: getConfig().reranker }),
+        URLS.map((url, i) => ({
+          title: `R${i}`, url, snippet: `s${i}`, relevance_score: 1 - i * 0.05,
+          ...(i < 2
+            ? {
+                markdown_content: PAGE_TEXT,
+                content_cached: true,
+                content_cached_at: '2026-11-30T10:00:00.000Z',
+              }
+            : {}),
+        })),
+        ['e1'],
+      );
+      const router = spyRouter();
+      const r = await new CoreSearchProvider().search(
+        { query: 'enrich served row', read: 2, include_full_markdown: true },
+        { router } as never,
+      );
+      expect(r.ok).toBe(true);
+      if (!r.ok) return;
+      // No re-read: the flagged body stood in for the page read.
+      expect(router.fetch).not.toHaveBeenCalled();
+      expect(r.data.results[0].markdown_content).toBe(PAGE_TEXT);
+      expect(r.data.results[0].content_cached).toBe(true);
+    } finally {
+      closeDatabase();
+    }
+  });
+
+  it('a row that read more pages than read: N strips provenance flags with the text', async () => {
+    initDatabase(':memory:');
+    try {
+      cacheSearchResults(
+        buildSearchCacheKey('strip flags beyond cap', { search_depth: 'balanced', reranker: getConfig().reranker }),
+        URLS.map((url, i) => ({
+          title: `R${i}`, url, snippet: `s${i}`, relevance_score: 1 - i * 0.05,
+          markdown_content: PAGE_TEXT,
+          content_cached: true,
+          content_cached_at: '2026-11-30T10:00:00.000Z',
+          content_stale: true,
+        })),
+        ['e1'],
+      );
+      const router = spyRouter();
+      const r = await new CoreSearchProvider().search(
+        { query: 'strip flags beyond cap', read: 2, include_full_markdown: true },
+        { router } as never,
+      );
+      expect(r.ok).toBe(true);
+      if (!r.ok) return;
+      expect(r.data.results[0].content_cached).toBe(true);
+      expect(r.data.results[1].content_stale).toBe(true);
+      // Past the read cap the body is stripped — and the provenance claim
+      // about that body must go with it.
+      for (const i of [2, 3, 4]) {
+        expect(r.data.results[i].markdown_content).toBeUndefined();
+        expect(r.data.results[i].content_cached).toBeUndefined();
+        expect(r.data.results[i].content_cached_at).toBeUndefined();
+        expect(r.data.results[i].content_stale).toBeUndefined();
+      }
+    } finally {
+      closeDatabase();
+    }
   });
 });

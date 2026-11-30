@@ -48,6 +48,27 @@ describe('opt-in engine roster', () => {
     expect(defaults).toEqual(expect.arrayContaining(['bing', 'duckduckgo', 'wikipedia']));
   });
 
+  // WHY (upstream v0.3.6 sync, Review Focus): the fork's WIGOLO_DISABLE_ENGINES
+  // filter and upstream #740's opt-in gate must compose in the operator's
+  // favour — an engine the operator disabled must stay undispatchable even when
+  // a caller names it in search_engines. The allowlist resolves names against
+  // the vertical roster (orchestrator applyEngineAllowlist filters the roster,
+  // it never adds engines), so an entry absent from every roster cannot be
+  // dispatched by naming it. The opt-in gate alone does not remove the entry
+  // (test above: it stays, flagged), so the absence below is the disable
+  // filter — the two mechanisms compose rather than one overriding the other.
+  it('a disabled opt-in engine cannot be named back in', () => {
+    try {
+      process.env.WIGOLO_DISABLE_ENGINES = 'mojeek';
+      reset();
+      expect(getGeneralEngines().map((e) => e.engine.name)).not.toContain('mojeek');
+      expect(getNewsEngines().map((e) => e.engine.name)).not.toContain('mojeek');
+    } finally {
+      delete process.env.WIGOLO_DISABLE_ENGINES;
+      reset();
+    }
+  });
+
   it('paces mwmbl at one request every 2 s', async () => {
     // WHY: mwmbl is a donated public API. Back-to-back queries from one search
     // (or from searches run in a row) must not reach it as a burst.
