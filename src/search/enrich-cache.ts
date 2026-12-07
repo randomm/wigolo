@@ -8,6 +8,9 @@ const log = createLogger('search');
 /** A cache row the caller may serve as enrichment content. */
 export interface EnrichCacheHit {
   markdown: string;
+  /** The row's stored extraction title, absent when blank — research uses it
+   * for fresh-path parity (`extraction.title || result.title` semantics). */
+  title?: string;
   /** `fetchedAt` of the served row (ISO UTC) — surfaced as content_cached_at. */
   cachedAt: string;
   /** True when an evergreen serve was already past `expiresAt` (grace window). */
@@ -80,6 +83,7 @@ export function lookupEnrichmentCache(
       if (Date.now() - fetchedMs > maxAgeMin * 60_000) return null;
       return {
         markdown: row.markdown,
+        title: row.title || undefined,
         cachedAt: row.fetchedAt,
         stale: false,
         contentCompleteness: row.contentCompleteness,
@@ -98,6 +102,7 @@ export function lookupEnrichmentCache(
     }
     return {
       markdown: row.markdown,
+      title: row.title || undefined,
       cachedAt: row.fetchedAt,
       stale: usable.stale,
       contentCompleteness: row.contentCompleteness,

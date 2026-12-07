@@ -433,7 +433,9 @@ async function fetchSources(
         if (hit) {
           return {
             url: result.url,
-            title: result.title,
+            // Fresh-path parity: the row's title IS the extraction title, so a
+            // cache serve must not show a worse title than the fetch it replaced.
+            title: hit.title || result.title,
             markdown_content: truncateSmartly(hit.markdown, PER_SOURCE_CHAR_CAP),
             relevance_score: result.relevance_score,
             fetched: true,
