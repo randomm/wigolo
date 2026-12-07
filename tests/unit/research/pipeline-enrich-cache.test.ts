@@ -37,7 +37,7 @@ vi.mock('../../../src/embedding/embed.js', () => ({
 }));
 
 const enrichState: {
-  hit: { markdown: string; cachedAt: string; stale: boolean } | null;
+  hit: { markdown: string; cachedAt: string; stale: boolean; title?: string } | null;
   lookup: ReturnType<typeof vi.fn>;
 } = { hit: null, lookup: vi.fn() };
 vi.mock('../../../src/search/enrich-cache.js', () => ({
@@ -147,6 +147,42 @@ describe('research source gathering — enrichment cache', () => {
     expect(enrichState.lookup).not.toHaveBeenCalled();
     expect(router.fetch).toHaveBeenCalled();
     expect(result.sources.find((s) => s.url === url)!.content_cached).toBeUndefined();
+  });
+
+  it('cache serve prefers the stored row title over the SERP title (fresh path parity)', async () => {
+    // The fresh path returns `extraction.title || result.title`; the row's
+    // stored title IS the extraction title, so a cache serve must not show a
+    // worse title than the live fetch it replaced (final review minor, sync).
+    enrichState.hit = {
+      markdown: ON_TOPIC,
+      cachedAt: '2026-11-30T09:00:00.000Z',
+      stale: false,
+      title: 'Stored Page Title',
+    };
+    const url = 'https://example.com/articles/fts5-vs-vector-0';
+    const router = spyRouter();
+
+    const result = await runResearchPipeline(
+      { question: EVERGREEN_Q, depth: 'quick' },
+      [stubEngine(resultsFor([url]))],
+      router,
+    );
+
+    expect(result.sources.find((s) => s.url === url)!.title).toBe('Stored Page Title');
+  });
+
+  it('cache serve with a blank stored title falls back to the SERP title', async () => {
+    enrichState.hit = { markdown: ON_TOPIC, cachedAt: '2026-11-30T09:00:00.000Z', stale: false, title: '' };
+    const url = 'https://example.com/articles/fts5-vs-vector-0';
+    const router = spyRouter();
+
+    const result = await runResearchPipeline(
+      { question: EVERGREEN_Q, depth: 'quick' },
+      [stubEngine(resultsFor([url]))],
+      router,
+    );
+
+    expect(result.sources.find((s) => s.url === url)!.title).toBe('FTS5 vs vector DB article 0');
   });
 
   it('miss falls through to the live path unchanged', async () => {
