@@ -96,7 +96,7 @@ export class DblpEngine implements SearchEngine {
 
     const response = await fetch(url, {
       signal: AbortSignal.timeout(timeoutMs),
-      headers: { Accept: 'application/json', 'User-Agent': 'wigolo (local-first research agent)' }, // halo: dblp-202 — descriptive UA (Anubis blocks the default one)
+      headers: { Accept: 'application/json', 'User-Agent': 'wigolo/0.1 (https://github.com/KnockOutEZ/wigolo)' }, // halo: dblp-202 — descriptive UA (Anubis blocks the default one)
     });
 
     // halo: dblp-202 — DBLP sits behind Anubis, whose bot challenge is served as
