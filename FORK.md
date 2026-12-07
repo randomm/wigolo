@@ -67,7 +67,7 @@ the fork's twin was dropped as already-upstream.)
 
 | File area | Change | Why | Merge-conflict risk |
 |---|---|---|---|
-| `src/fetch/*` (http-client, browser-pool, tls-tier, playwright-tier, router) | opt-in egress delegation: resolved-IP SSRF enforcement delegated to the operator proxy (`WIGOLO_EGRESS_PROXY`); HTTP/TLS/PDF paths and the daemon Playwright go through it; a direct (non-delegated) browser egress attempt **refuses** instead of leaking; explicit `ProxyAgent` beats upstream's `EnvHttpProxyAgent`; loopback hops never proxied | safe egress for self-hosted agents behind a squid; a browser that ignores the proxy would silently defeat the whole model | medium — fetch is an active upstream area (v0.3.6 reworked proxy-dispatcher + browser-pool around it) |
+| `src/fetch/*` (http-client, browser-pool, tls-tier, playwright-tier, router) | opt-in egress delegation: resolved-IP SSRF enforcement delegated to the operator proxy (`WIGOLO_EGRESS_PROXY_ENFORCES_SSRF`); HTTP/TLS/PDF paths and the daemon Playwright go through it; a direct (non-delegated) browser egress attempt **refuses** instead of leaking; explicit `ProxyAgent` beats upstream's `EnvHttpProxyAgent`; under delegation **every** hop — loopback and IP literals included — goes through the proxy, upstream's loopback/`NO_PROXY` exemptions do not apply | safe egress for self-hosted agents behind a squid; a browser that ignores the proxy would silently defeat the whole model | medium — fetch is an active upstream area (v0.3.6 reworked proxy-dispatcher + browser-pool around it) |
 
 ### engine disable list (`WIGOLO_DISABLE_ENGINES`)
 
