@@ -267,11 +267,6 @@ async function fetchWithRedirects(
           // the check above and a private one for the connect (DNS rebinding). Pinning removes the
           // second resolution, so there is no window to race. Literal IPs need no pinning — there
           // is no name to re-resolve.
-          // PIN the socket to what we just validated. Without this the connection resolves DNS a
-          // second time, and an attacker controlling the resolver can answer with a public IP for
-          // the check above and a private one for the connect (DNS rebinding). Pinning removes the
-          // second resolution, so there is no window to race. Literal IPs need no pinning — there
-          // is no name to re-resolve.
           pinnedAgent = createPinnedAgent(rhost, resolved.addresses);
           agents.push(pinnedAgent);
         }

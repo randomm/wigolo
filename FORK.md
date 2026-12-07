@@ -48,7 +48,8 @@ repros only. PRs require an explicit human decision each time.
 
 **Sync point: upstream v0.3.6 @ `8880101e` (2026-12-07).** The 2026-12-07 sync
 replayed every surviving fork commit onto v0.3.6 per-commit (37 candidates,
-3 drops as already-upstream/superseded — see the sync plan + audit under
+4 never picked: 3 drops as superseded by upstream features, 1 already-upstream
+CI fix picked empty — see the sync plan + audit under
 `docs/superpowers/`). Landing is by PR + the owner's single
 `git push --force-with-lease=main:<sha> origin sync/<branch>:main` — the agent
 never force-pushes `main`.
@@ -115,7 +116,7 @@ at the TEI root — no `/v1`). Upstream ships only the Cohere-shaped contract.
 1. `hasTemporalIntent` misses "current stable <X> version" → no recency boost;
    stale v5/v6 release pages rank ~0.94 for current-version queries.
 
-(## Local runtime (outside the repo — not part of any merge)
+## Local runtime (outside the repo — not part of any merge)
 
 - Global install is **this fork** (`npm install -g .` from a built checkout;
   build first: `npm run build`). Verify: `wigolo --version` + daemon path below.

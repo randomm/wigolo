@@ -369,6 +369,11 @@ export function sweepOrphanBrowsers(deps: OrphanSweepDeps, selfPid: number): num
     // Fall back to the plain pid when the group signal fails.
     let signalled = false;
     try {
+      // Group-first: our browsers are launch-detached group leaders, so
+      // PGID === PID and the group kill catches their renderer children.
+      // A non-detached ancestor (PGID !== PID) would signal siblings outside
+      // the scan — bounded in practice by the ppid==1 + profile-marker match,
+      // which only ever selects our launch's reparented process tree.
       deps.kill(-pid, 'SIGKILL');
       signalled = true;
     } catch {
