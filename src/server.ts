@@ -105,7 +105,7 @@ export async function initSubsystems(): Promise<Subsystems> {
   initDatabase(join(config.dataDir, 'wigolo.db'));
   // Browser profiles a crashed run left behind; never blocks start.
   void sweepStaleProfilesOnce();
-  // halo: scaling Task 0.4(c) — kill Chrome groups orphaned by a SIGKILL of an
+  // fork: scaling Task 0.4(c) — kill Chrome groups orphaned by a SIGKILL of an
   // earlier process (or a dead reaper), not just their profile dirs.
   sweepOrphanBrowsersOnce();
 

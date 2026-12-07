@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { ArxivEngine } from '../../../../src/search/engines/arxiv.js';
-import { ThrottledError } from '../../../../src/search/core/engine-base.js'; // halo: pacing pin (used below)
+import { ThrottledError } from '../../../../src/search/core/engine-base.js'; // fork: pacing pin (used below)
 import { getPapersEngines } from '../../../../src/search/core/verticals/papers.js';
 
 interface FetchCall {

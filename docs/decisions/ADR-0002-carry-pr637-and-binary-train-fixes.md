@@ -11,7 +11,7 @@ Three fixes we need are not on upstream `main`: the degraded-pool junk gate + ca
 ## Decision Options
 
 1. **Carry**: cherry-pick the two binary-train commits; hand-adapt PR #637's hunks (`isCaptchaHtml` in `user-agents.ts`, `DEGRADED_LOW_LEXICAL=0.4`, `degraded_pool_low_lexical` signal in `hybrid/signals.ts`, captcha throws in ddg/mojeek) onto our branch. *(chosen)*
-2. Wait for upstream to merge: #637 is open since 2026-09-26 with no merge train; the binary lineage appears unmaintained as a source. Leaves halo exposed in the interim — and halo is the only egress.
+2. Wait for upstream to merge: #637 is open since 2026-09-26 with no merge train; the binary lineage appears unmaintained as a source. Leaves the host exposed in the interim — and the host is the only egress.
 3. Ask upstream to merge then rebase: cleanest long-term but couples our timeline to a third party and requires the Mac rebase ritual now.
 
 ## Consequences

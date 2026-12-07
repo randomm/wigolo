@@ -22,7 +22,7 @@ import { filterByLanguageWithFallback } from '../language-filter.js';
 import { hasRecencyIntent } from '../reranker/recency.js';
 import { buildSearchCacheKey, cacheSearchResults, getCachedSearchResults } from '../../cache/store.js';
 import { normaliseEngineList } from '../../util/engine-list.js';
-import { hasTemporalIntent } from '../core/recency-boost.js'; // halo: enrichment cache
+import { hasTemporalIntent } from '../core/recency-boost.js'; // fork: enrichment cache
 import { fetchContentForResults } from '../content-fetch.js';
 import { pageReadPlan } from '../page-read.js';
 import { getConfig } from '../../config.js';
@@ -123,7 +123,7 @@ export function legacyCacheKey(query: string | string[], input: SearchInput, mod
 
 // A call that does not read pages must not get page text an earlier call stored.
 export function withoutPageText(results: SearchResultItem[]): SearchResultItem[] {
-  // halo: the fork's enrichment cache stamps cache provenance next to the body;
+  // fork: the fork's enrichment cache stamps cache provenance next to the body;
   // a non-reading call must get neither the text nor the provenance claim.
   return results.map(
     ({

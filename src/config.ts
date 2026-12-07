@@ -696,7 +696,7 @@ const MAX_UNKNOWN_TOKEN_DISPLAY = 40;
 
 /**
  * Parse one operator disable list (Task 2.1 / QS-4) into lowercased engine
- * names. Tokens that are not registered built-in names are KEPT (halo: plugin
+ * names. Tokens that are not registered built-in names are KEPT (fork: plugin
  * engines load after the built-in name registry is fixed, and the operator's
  * disable list must be able to name them) but reported in EXACTLY ONE warn
  * for the whole list, naming every valid name; each token is JSON.stringify'd

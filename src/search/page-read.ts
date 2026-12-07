@@ -69,7 +69,7 @@ export function capMergedPageReads(input: SearchInput, results: SearchResultItem
       kept++;
       return r;
     }
-    // halo: cache provenance travels with the body it describes.
+    // fork: cache provenance travels with the body it describes.
     const {
       markdown_content,
       fetch_failed,

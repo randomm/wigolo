@@ -1,4 +1,4 @@
-// halo: egress-proxy-ssrf — fork-only tests: http-client in strict vs delegated egress mode,
+// fork: egress-proxy-ssrf — fork-only tests: http-client in strict vs delegated egress mode,
 // against a fake forward proxy shaped like squid.
 import { createServer, type Server } from 'node:http';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';

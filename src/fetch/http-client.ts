@@ -6,7 +6,7 @@ import { guardFetchUrl, guardResolvedHost } from '../watch/ssrf.js';
 import { createPinnedAgent } from './pinned-dispatcher.js';
 import { shouldProxyHop } from './proxy-dispatcher.js';
 import { readCapped } from './read-capped.js';
-import { egressMode, egressMisconfiguredMessage, egressProxyDispatcher, proxyRefusal } from './egress-proxy.js'; // halo: egress-proxy-ssrf
+import { egressMode, egressMisconfiguredMessage, egressProxyDispatcher, proxyRefusal } from './egress-proxy.js'; // fork: egress-proxy-ssrf
 import type { Dispatcher } from 'undici';
 
 export interface HttpFetchOptions {
@@ -186,7 +186,7 @@ async function fetchWithRedirects(
   // once the body has been consumed. An Agent left open is a socket leak, and the body is read
   // inside this function, so closing on the way out is safe.
   const agents: Dispatcher[] = [];
-  // halo: egress-proxy-ssrf — one egress decision per call. A misconfigured delegation refuses
+  // fork: egress-proxy-ssrf — one egress decision per call. A misconfigured delegation refuses
   // before any DNS lookup or socket. The shared ProxyAgent is NEVER pushed into `agents`: the
   // finally destroys those, and destroying the shared one would abort other requests. It is looked
   // up per hop, because the shared agent may be retired between hops.
@@ -198,8 +198,8 @@ async function fetchWithRedirects(
     // Per HOP, not per request: an IP-literal hop takes no pin, and leaving the previous hop's
     // Agent in scope would send that request through a dispatcher built for a different host.
     let pinnedAgent: Dispatcher | undefined;
-    let hopIsIpLiteral = false; // halo: egress-proxy-ssrf
-    // halo: egress-proxy-ssrf — per-hop proxy decision. Delegation proxies EVERY hop: the
+    let hopIsIpLiteral = false; // fork: egress-proxy-ssrf
+    // fork: egress-proxy-ssrf — per-hop proxy decision. Delegation proxies EVERY hop: the
     // fork contract ignores NO_PROXY and routes IP-literal hops through the proxy, so the
     // explicit ProxyAgent must win over the global EnvHttpProxyAgent. Non-delegated mode
     // defers to upstream's per-hop decision (which honours NO_PROXY).
@@ -225,7 +225,7 @@ async function fetchWithRedirects(
       // fail-closed check because nothing else resolves their name.
 
       const isIpLiteral = /^\d{1,3}(\.\d{1,3}){3}$/.test(rhost) || rhost.includes(':');
-      hopIsIpLiteral = isIpLiteral; // halo: egress-proxy-ssrf
+      hopIsIpLiteral = isIpLiteral; // fork: egress-proxy-ssrf
       if (!isIpLiteral) {
         const resolved = await guardResolvedHost(rhost, 'target url', {
           allowPrivate,
@@ -242,7 +242,7 @@ async function fetchWithRedirects(
         //
         // Not retryable: DNS failures never were (EAI_AGAIN/ENOTFOUND aren't in the retry set),
         // and dead hostnames are common at crawl scale, so retrying would only add backoff.
-        // halo: egress-proxy-ssrf — `proxied` (not `viaProxy`): delegated mode skips pin and the
+        // fork: egress-proxy-ssrf — `proxied` (not `viaProxy`): delegated mode skips pin and the
         // fail-close on EVERY hop, because the proxy resolves — there is no second lookup to race.
         if (!resolved.addresses?.length) {
           // Behind a proxy the proxy resolves the name, so a local answer can legitimately be
@@ -277,14 +277,14 @@ async function fetchWithRedirects(
         }
       }
     }
-    // halo: egress-proxy-ssrf — invariant: a hostname hop is pinned or proxied, never neither.
+    // fork: egress-proxy-ssrf — invariant: a hostname hop is pinned or proxied, never neither.
     // Catches a rebase that drops one of the branches above.
     if (!hopIsIpLiteral && !pinnedAgent && !proxied) {
       throw new HttpFetchError('internal: unpinned, unproxied hostname hop refused', false);
     }
-    // halo: egress-proxy-ssrf — delegated mode proxies IP-literal hops too, so NO_PROXY can never
+    // fork: egress-proxy-ssrf — delegated mode proxies IP-literal hops too, so NO_PROXY can never
     // send a loopback literal direct.
-    const dispatcher = egress.kind === 'delegated' ? egressProxyDispatcher(egress) : pinnedAgent; // halo: egress-proxy-ssrf
+    const dispatcher = egress.kind === 'delegated' ? egressProxyDispatcher(egress) : pinnedAgent; // fork: egress-proxy-ssrf
 
     const timeout = AbortSignal.timeout(timeoutMs);
     const combined = options.signal
@@ -322,10 +322,10 @@ async function fetchWithRedirects(
         signal,
         // `dispatcher` is undici's extension to RequestInit; Node's global fetch honours it but
         // the DOM typings do not declare it, hence the cast.
-        ...(dispatcher ? ({ dispatcher } as Record<string, unknown>) : {}), // halo: egress-proxy-ssrf
+        ...(dispatcher ? ({ dispatcher } as Record<string, unknown>) : {}), // fork: egress-proxy-ssrf
       });
     } catch (err) {
-      // halo: egress-proxy-ssrf — a refused CONNECT / 407 is a policy answer, not a flaky network.
+      // fork: egress-proxy-ssrf — a refused CONNECT / 407 is a policy answer, not a flaky network.
       if (proxied) {
         const r = proxyRefusal(err, currentUrl);
         if (r) {
@@ -341,7 +341,7 @@ async function fetchWithRedirects(
       throw Object.assign(err instanceof Error ? err : new Error(String(err)), { retryable });
     }
 
-    // halo: egress-proxy-ssrf — BEFORE the 304 / redirect / RETRYABLE_STATUSES branches, so a squid
+    // fork: egress-proxy-ssrf — BEFORE the 304 / redirect / RETRYABLE_STATUSES branches, so a squid
     // 403/503 page is never returned as content, followed as a redirect, or retried (503 is in
     // RETRYABLE_STATUSES).
     if (proxied) {

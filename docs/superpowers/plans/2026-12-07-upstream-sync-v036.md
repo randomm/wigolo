@@ -8,7 +8,7 @@
 
 **Tech Stack:** TypeScript, Node >=22, vitest, npm; git worktree + cherry-pick; gh CLI; wigolo-maint (host release tooling, Python).
 
-**Spec:** Owner ruling `noni 2026-12-07-upstream-sync-approach-resolved` (Option A: planned rebase from halo) + audit record `docs/superpowers/plans/2026-12-07-upstream-sync-v036-audit.md`. There is no separate design doc — the audit is the adjudicated authority the plan argues from.
+**Spec:** Owner ruling `noni 2026-12-07-upstream-sync-approach-resolved` (Option A: planned rebase from the host) + audit record `docs/superpowers/plans/2026-12-07-upstream-sync-v036-audit.md`. There is no separate design doc — the audit is the adjudicated authority the plan argues from.
 
 ## Global Constraints
 

@@ -1,16 +1,16 @@
-// halo: egress-proxy-ssrf (fork-only patch; Upstream-Status: not-submitted)
+// fork: egress-proxy-ssrf (fork-only patch; Upstream-Status: not-submitted)
 /**
  * Delegate RESOLVED-IP SSRF enforcement to an operator-run egress proxy.
  *
  * Upstream (#207) resolves every hostname hop, validates the answer and pins the socket to it,
- * failing closed when the name does not resolve locally. Behind a resolving forward proxy (halo:
+ * failing closed when the name does not resolve locally. Behind a resolving forward proxy (fork:
  * squid on an internal-only network) the container cannot resolve public names at all, so every
  * fetch fails closed. With `WIGOLO_EGRESS_PROXY_ENFORCES_SSRF=1` the fetch tiers send every hop —
  * IP literals included — through an EXPLICIT proxy dispatcher instead, and the proxy, which resolves
  * the name once and connects to what it resolved, is the resolved-IP enforcer.
  *
  * CONTRACT: only enable this in front of a proxy that denies private / loopback / link-local /
- * metadata destinations on the addresses IT resolves (halo: squid-wigolo.conf `private_dst` +
+ * metadata destinations on the addresses IT resolves (fork: squid-wigolo.conf `private_dst` +
  * `deny !dst_resolved`). In front of a permissive proxy it gives up resolved-IP SSRF protection.
  * The literal-URL guard, the per-hop redirect re-guard and the local resolved-IP guard (for names
  * that DO resolve locally) keep running. Localhost / LAN / WIGOLO_FETCH_ALLOW_PRIVATE fetching is

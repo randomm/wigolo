@@ -1,4 +1,4 @@
-// halo: egress-proxy-ssrf — fork-only. The daemon announces the egress mode at BOOT, so a
+// fork: egress-proxy-ssrf — fork-only. The daemon announces the egress mode at BOOT, so a
 // misconfigured delegation shows up in the boot log instead of on the first fetch.
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';

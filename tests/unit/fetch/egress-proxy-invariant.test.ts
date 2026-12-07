@@ -1,4 +1,4 @@
-// halo: egress-proxy-ssrf — fork-only. The http-client invariant "a hostname hop is pinned or
+// fork: egress-proxy-ssrf — fork-only. The http-client invariant "a hostname hop is pinned or
 // proxied" must fire if a rebase drops the pin branch. Simulated by a pin factory that yields
 // nothing while the mode is strict (so no proxy dispatcher exists either).
 import { createServer, type Server } from 'node:http';

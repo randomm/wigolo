@@ -19,7 +19,7 @@ export class RemoteRerankProvider implements RerankProvider {
     });
     this.url = `${base}/rerank`;
     this.modelId = config.rerankerModel;
-    // halo: WIGOLO_RERANK_API_FORMAT — TEI's /rerank takes {query,texts} and
+    // fork: WIGOLO_RERANK_API_FORMAT — TEI's /rerank takes {query,texts} and
     // returns a bare [{index,score}] array; the default stays byte-identical
     // Cohere (POST {model,query,documents,top_n} -> {results:[...]}).
     this.format = config.rerankApiFormat === 'tei' ? 'tei' : 'cohere';

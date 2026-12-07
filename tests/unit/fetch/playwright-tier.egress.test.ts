@@ -1,4 +1,4 @@
-// halo: egress-proxy-ssrf — fork-only. The stealth daemon browser launches through the egress proxy
+// fork: egress-proxy-ssrf — fork-only. The stealth daemon browser launches through the egress proxy
 // in delegated mode, refuses in misconfigured mode, and keeps upstream's bare launch in strict mode.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 

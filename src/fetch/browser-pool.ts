@@ -11,7 +11,7 @@ import { DOM_VERDICT_SOURCE, type DomVerdict } from './hydration-probe.js';
 import type { ContentCompleteness } from '../types.js';
 import { sanitizedChildEnv } from '../util/child-env.js';
 import { playwrightProxyOption } from './proxy-credentials.js';
-import { egressBrowserLaunchHardening, egressDelegationRequested, egressMode, squidErrorRefusal } from './egress-proxy.js'; // halo: egress-proxy-ssrf
+import { egressBrowserLaunchHardening, egressDelegationRequested, egressMode, squidErrorRefusal } from './egress-proxy.js'; // fork: egress-proxy-ssrf
 import { redactUrl } from '../util/redact-url.js';
 import { isAntiBotStatus, hasBrowserChallengeBody, isChallengeShell, isChallengeResponse, stillShowingChallenge, hasChallengeHeader, isNearEmptyBody } from './tls-tier.js';
 import { pollUntilCleared, type ClearanceCookie } from './challenge-completion.js';
@@ -298,7 +298,7 @@ export class MultiBrowserPool {
   // activeCount + waitQueue pattern: a stealth fetch acquires a slot before
   // launching and releases it after close.
   private stealthActive = 0;
-  // halo: scaling Task 0.4(d) — waiters carry a `fail` so shutdown can reject
+  // fork: scaling Task 0.4(d) — waiters carry a `fail` so shutdown can reject
   // queued fetches instead of leaving them parked on a promise nobody resolves.
   private readonly stealthWaitQueue: Array<{ wake: () => void; fail: (err: Error) => void }> = [];
   // Cached outcome of the ONE-per-process authentic-browser probe on the
@@ -392,8 +392,8 @@ export class MultiBrowserPool {
     const launcher = getLauncher(type);
     const cfg = getConfig();
     const proxy = playwrightProxyOption(cfg.proxyUrl, cfg.useProxy);
-    if (egressDelegationRequested() && (egressMode().kind !== 'delegated' || !proxy)) throw new Error('egress proxy delegation requested but browser proxy unavailable; refusing direct launch'); // halo: egress-proxy-ssrf
-    const hardening = egressDelegationRequested() ? egressBrowserLaunchHardening(type) : {}; // halo: egress-proxy-ssrf — WebRTC UDP off the network
+    if (egressDelegationRequested() && (egressMode().kind !== 'delegated' || !proxy)) throw new Error('egress proxy delegation requested but browser proxy unavailable; refusing direct launch'); // fork: egress-proxy-ssrf
+    const hardening = egressDelegationRequested() ? egressBrowserLaunchHardening(type) : {}; // fork: egress-proxy-ssrf — WebRTC UDP off the network
     log.debug('launching browser', { type, proxied: proxy !== undefined });
     let browser: Browser;
     try {
@@ -401,13 +401,13 @@ export class MultiBrowserPool {
         headless: true,
         env: sanitizedChildEnv({ stripProxy: true }),
         ...(proxy ? { proxy } : {}),
-        ...hardening, // halo: egress-proxy-ssrf
+        ...hardening, // fork: egress-proxy-ssrf
       });
     } catch (err) {
       throw new BrowserLaunchError(err);
     }
     {
-      // halo: scaling Task 0.4(b) — a browser killed out-of-band (OOM killer,
+      // fork: scaling Task 0.4(b) — a browser killed out-of-band (OOM killer,
       // crash) emits 'disconnected'. Without this the pool caches the corpse
       // forever: every later acquire launches contexts on a dead browser and
       // every fetch fails permanently. Drop the ref so the NEXT launchBrowser()
@@ -628,18 +628,18 @@ export class MultiBrowserPool {
     // A managed-challenge direct-retry forces a proxy-free launch even when a
     // proxy is configured (a datacenter proxy blocks many managed challenges).
     const proxy = forceNoProxy ? undefined : playwrightProxyOption(cfg.proxyUrl, cfg.useProxy);
-    if (egressDelegationRequested() && (forceNoProxy || !proxy || egressMode().kind !== 'delegated')) throw new Error('direct-egress browser launch refused: egress proxy delegation is requested'); // halo: egress-proxy-ssrf
+    if (egressDelegationRequested() && (forceNoProxy || !proxy || egressMode().kind !== 'delegated')) throw new Error('direct-egress browser launch refused: egress proxy delegation is requested'); // fork: egress-proxy-ssrf
     // headless:false = a real visible window (opt-in). Default headless:true is
     // the engine's windowless new headless — headful-grade fingerprint, no
     // window ever pops for a background server.
     const headless = !cfg.browserHeadful;
-    const hardening = egressDelegationRequested() ? egressBrowserLaunchHardening(type) : {}; // halo: egress-proxy-ssrf — WebRTC UDP off the network
+    const hardening = egressDelegationRequested() ? egressBrowserLaunchHardening(type) : {}; // fork: egress-proxy-ssrf — WebRTC UDP off the network
     const baseOpts = {
       headless,
-      args: [...stealthLaunchArgs(type), ...(hardening.args ?? [])], // halo: egress-proxy-ssrf
+      args: [...stealthLaunchArgs(type), ...(hardening.args ?? [])], // fork: egress-proxy-ssrf
       env: sanitizedChildEnv({ stripProxy: true }),
       ...(proxy ? { proxy } : {}),
-      ...(hardening.firefoxUserPrefs ? { firefoxUserPrefs: hardening.firefoxUserPrefs } : {}), // halo: egress-proxy-ssrf
+      ...(hardening.firefoxUserPrefs ? { firefoxUserPrefs: hardening.firefoxUserPrefs } : {}), // fork: egress-proxy-ssrf
     };
 
     /**
@@ -787,10 +787,10 @@ export class MultiBrowserPool {
     // The engine a bundled retry runs on, resolved once so the presence probe
     // and the launch agree.
     let retryType: BrowserType | undefined;
-    // halo: egress-proxy-ssrf — skipped while delegation is requested: the rung's Chrome gets no
+    // fork: egress-proxy-ssrf — skipped while delegation is requested: the rung's Chrome gets no
     // proxy when USE_PROXY/PROXY_URL are unset, and none of the delegated launch hardening
     // (upstream now wires --proxy-server itself, but the WebRTC-launch hardening is missing).
-    if (config.cdpDirect !== 'off' && !egressDelegationRequested()) { // halo: egress-proxy-ssrf
+    if (config.cdpDirect !== 'off' && !egressDelegationRequested()) { // fork: egress-proxy-ssrf
       const contentOnly =
         !options.actions?.length &&
         !options.cdpUrl &&
@@ -1040,7 +1040,7 @@ export class MultiBrowserPool {
           stealthSlotHeld = false;
         }
       } else if (pooledAcquired) {
-        // halo: scaling Task 0.4 — the main finally never sees ctx here, so a
+        // fork: scaling Task 0.4 — the main finally never sees ctx here, so a
         // pooled context whose newPage fails (e.g. a stale context late-
         // released after its browser crashed) would leak its activeCount unit
         // forever. Close it and return the unit, like the idle-eviction timer.
@@ -1142,10 +1142,10 @@ export class MultiBrowserPool {
           const rawHeaders = response.headers();
           responseHeaders = rawHeaders;
           contentType = rawHeaders['content-type'] ?? '';
-          // halo: egress-proxy-ssrf — squid's error page for an http:// navigation is a refusal, never
+          // fork: egress-proxy-ssrf — squid's error page for an http:// navigation is a refusal, never
           // content (the HTTP tier refuses the same answer).
           const refused = egressDelegationRequested() ? squidErrorRefusal(finalUrl, statusCode, rawHeaders['x-squid-error']) : null;
-          if (refused) throw new Error(`egress proxy refused ${new URL(finalUrl).host} (proxy status ${refused.status}, ${refused.detail})`); // halo: egress-proxy-ssrf
+          if (refused) throw new Error(`egress proxy refused ${new URL(finalUrl).host} (proxy status ${refused.status}, ${refused.detail})`); // fork: egress-proxy-ssrf
         }
       } catch (err) {
         // A PDF (or other binary) response makes Chromium reject goto with
@@ -1882,7 +1882,7 @@ export class MultiBrowserPool {
         typePool.browser = null;
       }
 
-      // halo: scaling Task 0.4(d) — pooled waiters queued behind a full cap
+      // fork: scaling Task 0.4(d) — pooled waiters queued behind a full cap
       // must not outlive teardown; nothing will ever release into their queue.
       for (const waiter of typePool.waitQueue.splice(0)) {
         waiter.reject(new Error('browser pool is shutting down'));
@@ -1891,7 +1891,7 @@ export class MultiBrowserPool {
       log.debug('browser pool shut down', { type });
     }
 
-    // halo: scaling Task 0.4(d) — stealth waiters queued behind a full
+    // fork: scaling Task 0.4(d) — stealth waiters queued behind a full
     // semaphore would sit on a promise no shutdown path ever settles. Fail
     // them so their fetches reject cleanly instead of hanging past teardown.
     for (const waiter of this.stealthWaitQueue.splice(0)) {

@@ -32,7 +32,7 @@ export class ArxivEngine implements SearchEngine {
 
     const response = await fetch(url, {
       signal: AbortSignal.timeout(timeoutMs),
-      // halo: arxiv-403 — identifying UA (upstream browser-identity convention).
+      // fork: arxiv-403 — identifying UA (upstream browser-identity convention).
       headers: { 'User-Agent': 'wigolo/0.1 (https://github.com/KnockOutEZ/wigolo)' },
     });
     if (!response.ok) throw engineHttpError('arXiv', response);

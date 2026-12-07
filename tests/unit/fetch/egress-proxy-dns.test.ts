@@ -1,4 +1,4 @@
-// halo: egress-proxy-ssrf — fork-only tests with a controlled resolver: delegation keeps the local
+// fork: egress-proxy-ssrf — fork-only tests with a controlled resolver: delegation keeps the local
 // resolved-IP guard for names that DO resolve, and a misconfigured delegation refuses before DNS.
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 

@@ -1,4 +1,4 @@
-// halo: egress-proxy-ssrf — fork-only. While delegation is requested no browser may launch without
+// fork: egress-proxy-ssrf — fork-only. While delegation is requested no browser may launch without
 // the egress proxy: stealth forceNoProxy launches and unproxied pool launches are refused, and the
 // cdp-direct rung is skipped.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
