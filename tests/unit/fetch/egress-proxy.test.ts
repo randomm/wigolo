@@ -101,6 +101,10 @@ describe('egressMode — activation', () => {
     ['browserChannel chrome', { browserChannel: 'chrome' }, {}, /BROWSER_CHANNEL/],
     ['browserChannel auto', { browserChannel: 'auto' }, {}, /BROWSER_CHANNEL/],
     ['browserHeadful', { browserHeadful: true }, {}, /BROWSER_HEADFUL/],
+    // Patchright's hardened launcher runs full Chromium, which ignores the same
+    // WebRTC launch switch — an opted-in stealth driver must not delegate.
+    ['stealthDriver patchright', { stealthDriver: 'patchright' }, {}, /STEALTH_DRIVER/],
+    ['stealthDriver auto', { stealthDriver: 'auto' }, {}, /STEALTH_DRIVER/],
   ];
 
   it.each(misconfigured)('%s → misconfigured with a specific reason', (_n, cfg, env, re) => {
