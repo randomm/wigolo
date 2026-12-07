@@ -84,6 +84,11 @@ function resolveEgressMode(cfg: Config, env: Env): EgressMode {
     return bad('WIGOLO_BROWSER_CHANNEL is not "chromium" (full Chrome ignores the WebRTC launch policy)');
   }
   if (cfg.browserHeadful) return bad('WIGOLO_BROWSER_HEADFUL is on (headful Chromium ignores the WebRTC launch policy)');
+  // The patchright stealth launcher runs full Chromium too and ignores the same
+  // WebRTC switch — an opted-in stealth driver must not enter delegated mode.
+  if (cfg.stealthDriver && cfg.stealthDriver !== 'playwright') {
+    return bad('WIGOLO_STEALTH_DRIVER is set (patchright runs full Chrome, which ignores the WebRTC launch policy)');
+  }
   return { kind: 'delegated', proxyUrl: cfg.proxyUrl, display: redactUrl(cfg.proxyUrl) };
 }
 
