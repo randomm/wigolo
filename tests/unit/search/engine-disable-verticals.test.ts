@@ -62,8 +62,7 @@ const ENV_CONFIG_PATH = 'WIGOLO_CONFIG_PATH';
  * in afterEach — several would otherwise make the "unset" goldens
  * non-deterministic: BRAVE_API_KEY adds brave (general + code) and
  * brave-image (images), WIGOLO_GITHUB_TOKEN adds github-code (code),
- * WIGOLO_RSS_FEEDS attaches rss-feed to news, WIGOLO_MOJEEK_PROBE_ONLY
- * flips `probeOnly`. LOG_LEVEL/LOG_FORMAT/WIGOLO_TUI_MODE are pinned so the
+ * WIGOLO_RSS_FEEDS attaches rss-feed to news. LOG_LEVEL/LOG_FORMAT/WIGOLO_TUI_MODE are pinned so the
  * logger cannot swallow or redirect the telemetry these cases count.
  */
 const MANAGED_ENV = [
@@ -72,7 +71,6 @@ const MANAGED_ENV = [
   'WIGOLO_DATA_DIR',
   'BRAVE_API_KEY',
   'WIGOLO_GITHUB_TOKEN',
-  'WIGOLO_MOJEEK_PROBE_ONLY',
   'WIGOLO_RSS_FEEDS',
   'LOG_LEVEL',
   'LOG_FORMAT',
@@ -93,7 +91,7 @@ type SerializedEntry = {
   name: string;
   weight?: number;
   secondary?: boolean;
-  probeOnly?: boolean;
+  optIn?: boolean;
   quality?: string;
 };
 
@@ -143,7 +141,7 @@ const GOLDEN_PAPERS: SerializedEntry[] = [
 /** Every name an operator could legitimately disable, across ALL SIX verticals. */
 const ALL_VERTICAL_NAMES: string[] = [
   ...new Set([
-    'bing', 'duckduckgo', 'wikipedia', 'brave', 'mojeek', 'marginalia',
+    'bing', 'duckduckgo', 'wikipedia', 'brave', 'mojeek', 'marginalia', 'mwmbl',
     'hn-algolia', 'lobsters', 'bing_news', 'rss-feed',
     'github-code', 'stackoverflow', 'devdocs', 'mdn', 'crates-io',
     'ddg-image', 'brave-image',
@@ -159,7 +157,7 @@ function serializeRoster(entries: EngineEntry[]): SerializedEntry[] {
   return entries.map((e) => {
     const out: SerializedEntry = { name: e.engine.name, weight: e.weight };
     if (e.secondary !== undefined) out.secondary = e.secondary;
-    if (e.probeOnly !== undefined) out.probeOnly = e.probeOnly;
+    if (e.optIn !== undefined) out.optIn = e.optIn;
     if (e.quality !== undefined) out.quality = e.quality;
     return out;
   });
