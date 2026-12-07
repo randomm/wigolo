@@ -38,6 +38,7 @@ Notable response fields:
 - `results[]` — `title`, `url`, `snippet`, `relevance_score`, and per-result:
   - `evidence_score` — explainable breakdown: `final` plus `components` (`base_rrf`, `context_cosine`, `domain_quality`, `lexical_alignment`, `recency_boost`, `engine_consensus`, `rare_terms`) and a one-line `explanation`.
   - `freshness_signal` — `published_date`, `inferred` flag, `confidence`.
+  - `content_cached` / `content_cached_at` / `content_stale` — enrichment content served from the local `url_cache` instead of the network (fork feature), and only when the call reads pages (`read: 1`-`3`, an `answer`/`stream_answer` format, `include_full_markdown: true` or `search_depth: deep`) — a `read: 0`, `fast` or images search consults no content cache. `content_cached_at` is when the page was fetched; `content_stale` marks an evergreen serve past the row's expiry grace. Absent on live fetches. See [configuration](./configuration.md) (`WIGOLO_ENRICH_*`).
 - `evidence[]` + `citations[]` (with `read: N`) — quotable excerpts with `citation_id` and `source_span` (exact character range in the source), so an agent can cite verbatim.
 - `query_understanding` — classifier view: `intent`, `entities`, `date_hint`, `language`, `is_brand_collision_prone`, considered `rewrites`, `compound_terms`.
 - `engines_used`, `engine_telemetry[]` (`name`, `latency_ms`, `result_count`, `outcome`, `dedup_kept`), `engine_warnings`, `engine_pool` — degraded engines are reported, not hidden.
@@ -163,6 +164,8 @@ Multi-step research: decomposes your question into sub-queries, searches them in
 | `include_domains` / `exclude_domains` | string[] | Scope the search space. |
 | `schema` | object | Optional JSON Schema — structure the report around these fields. |
 | `stream` | boolean | Progress notifications per phase (MCP transport only). |
+
+`force_refresh` (common knob) additionally bypasses the source-gathering cache here: normally a source whose page already sits in the local knowledge cache is served from disk rather than refetched, tiered by the question's temporal shape (temporal questions — "latest", versions, news — only accept a row inside `WIGOLO_ENRICH_TEMPORAL_MAX_AGE_MIN`; evergreen questions accept a stale-within-grace row, flagged `content_stale`). Set it when freshness is the point. Sources served from cache carry `content_cached` / `content_cached_at` / (when evergreen-stale) `content_stale`; cite them like fresh ones.
 
 The `brief` response object: `topics`, `highlights`, `key_findings` with index-aligned `key_finding_sources` (per-claim provenance), and `sections` — `overview.cross_references` (claims corroborated by multiple sources), `comparison` (when the question is comparative), and `gaps` (what the sources did not cover — read this before trusting completeness).
 
