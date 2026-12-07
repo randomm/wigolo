@@ -74,7 +74,13 @@ vi.mock('../../../src/embedding/embed.js', () => ({
 }));
 
 const sweepStaleProfilesOnce = vi.fn().mockResolvedValue([]);
-vi.mock('../../../src/fetch/browser-reaper.js', () => ({ sweepStaleProfilesOnce }));
+// halo: initSubsystems also runs the orphan-browser sweep (scaling Task
+// 0.4(c)); the boot contract for that is browser-reaper.sweep.test.ts.
+const sweepOrphanBrowsersOnce = vi.fn().mockResolvedValue([]);
+vi.mock('../../../src/fetch/browser-reaper.js', () => ({
+  sweepStaleProfilesOnce,
+  sweepOrphanBrowsersOnce,
+}));
 
 describe('initSubsystems', () => {
   beforeEach(() => {
@@ -104,6 +110,9 @@ describe('initSubsystems', () => {
     const { initSubsystems } = await import('../../../src/server.js');
     await initSubsystems();
     expect(sweepStaleProfilesOnce).toHaveBeenCalledTimes(1);
+    // halo: and the SIGKILL-orphaned Chrome groups go with them (boot contract
+    // detailed in browser-reaper.sweep.test.ts).
+    expect(sweepOrphanBrowsersOnce).toHaveBeenCalledTimes(1);
   });
 
   it('exports initSubsystems function', async () => {
