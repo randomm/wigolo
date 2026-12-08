@@ -174,6 +174,78 @@ describe('DuckDuckGoEngine', () => {
     });
   });
 
+  // fork: egress-proxy-ssrf — EngineSession skips its TLS-impersonating tier whenever a proxy
+  // carries the engine (plainFetch path), and DDG challenges the no-script form POST on every
+  // plain connection — which is every connection in the proxy-delegated container. The plain
+  // lite GET with the same fields is what answered behind the squid for the whole pre-0.3.6
+  // line, so a challenged POST falls back to it exactly once before declaring a challenge.
+  describe('lite GET fallback after a challenged POST', () => {
+    beforeEach(async () => {
+      await _resetDuckDuckGoSessionForTests();
+    });
+    afterEach(cleanup);
+
+    it('answers a challenged POST with one lite GET carrying the same fields, on the same session', async () => {
+      const fake = makeFakeBackend((url, init) =>
+        init.method === 'POST'
+          ? { status: 202, body: '<html><body>Select all squares containing a duck</body></html>' }
+          : url.includes('?')
+            ? { status: 200, body: fixtureHtml }
+            : { status: 200, body: '<form action="/lite/"></form>', setCookie: 'kl=wt-wt' },
+      );
+      _setTlsBackendForTests(fake.backend);
+
+      const results = await new DuckDuckGoEngine().search('sqlite fts5 tokenizer', { country: 'US', language: 'en-US' });
+
+      expect(results).toHaveLength(3);
+      expect(fake.calls.map((c) => [c.sessionNo, c.method, c.url])).toEqual([
+        [1, 'GET', 'https://lite.duckduckgo.com/lite/'], // the warm-up
+        [1, 'POST', 'https://lite.duckduckgo.com/lite/'],
+        [1, 'GET', 'https://lite.duckduckgo.com/lite/?q=sqlite+fts5+tokenizer&kl=us-en&df='],
+      ]);
+    });
+
+    it('a lite GET that is itself challenged throws the challenge, and the POST is still sent once', async () => {
+      const fake = makeFakeBackend((url, init) =>
+        init.method === 'POST' || url.includes('?')
+          ? { status: 202, body: '<html><body>Select all squares containing a duck</body></html>' }
+          : { status: 200, body: '<form action="/lite/"></form>' },
+      );
+      _setTlsBackendForTests(fake.backend);
+
+      await expect(new DuckDuckGoEngine().search('q')).rejects.toBeInstanceOf(EngineChallengeError);
+
+      expect(fake.calls.filter((c) => c.method === 'POST')).toHaveLength(1);
+      expect(fake.calls.filter((c) => c.method === 'GET' && c.url.includes('?'))).toHaveLength(1);
+    });
+
+    it('a lite GET that answers a page without results is the challenge, not an empty success', async () => {
+      const fake = makeFakeBackend((url, init) =>
+        init.method === 'POST'
+          ? { status: 202, body: '' }
+          : url.includes('?')
+            ? { status: 200, body: '<html><body></body></html>' }
+            : { status: 200, body: '<form action="/lite/"></form>' },
+      );
+      _setTlsBackendForTests(fake.backend);
+
+      await expect(new DuckDuckGoEngine().search('q')).rejects.toBeInstanceOf(EngineChallengeError);
+      expect(fake.calls.filter((c) => c.method === 'GET' && c.url.includes('?'))).toHaveLength(1);
+    });
+
+    it('a 403 challenge page is not followed by the fallback: it rests directly as today', async () => {
+      const fake = makeFakeBackend((url, init) =>
+        init.method === 'POST'
+          ? { status: 403, body: '<html><body><form id="challenge-form" action="/x"></form></body></html>' }
+          : { status: 200, body: '<form action="/lite/"></form>' },
+      );
+      _setTlsBackendForTests(fake.backend);
+
+      await expect(new DuckDuckGoEngine().search('q')).rejects.toBeInstanceOf(EngineChallengeError);
+      expect(fake.calls.filter((c) => c.method === 'GET' && c.url.includes('?'))).toHaveLength(0);
+    });
+  });
+
   describe('challenge responses', () => {
     let dataDir: string;
     beforeEach(async () => {
