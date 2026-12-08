@@ -51,8 +51,15 @@ function nonEmpty(value: string | undefined): string | null {
 function resolveProxySettings(): { settings: ProxySettings; source: string } | null {
   const config = getConfig();
   if (config.useProxy && config.proxyUrl) {
+    // fork: egress-proxy-ssrf — union the operator's NO_PROXY with loopback. Sidecars the
+    // container reaches by plain global `fetch` (searxng, the TEI providers) sit on a private
+    // network the fail-closed proxy refuses; the operator names them in NO_PROXY precisely to
+    // keep those hops direct. This snapshot only steers the global agent — the fetch tier's
+    // delegated contract proxies every hop through its own ProxyAgent regardless (http-client).
+    const envNoProxy = nonEmpty(process.env.no_proxy ?? process.env.NO_PROXY);
+    const noProxy = envNoProxy ? `${LOOPBACK_NO_PROXY},${envNoProxy}` : LOOPBACK_NO_PROXY;
     return {
-      settings: { http: config.proxyUrl, https: config.proxyUrl, noProxy: LOOPBACK_NO_PROXY },
+      settings: { http: config.proxyUrl, https: config.proxyUrl, noProxy },
       source: 'PROXY_URL',
     };
   }
