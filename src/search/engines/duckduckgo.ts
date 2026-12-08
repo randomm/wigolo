@@ -63,7 +63,7 @@ export class DuckDuckGoEngine implements SearchEngine {
 
     log.debug('scraping duckduckgo', { query });
 
-    const response = await ddgSession.fetch(FORM_URL, {
+    let response = await ddgSession.fetch(FORM_URL, {
       method: 'POST',
       body,
       timeoutMs,
@@ -78,9 +78,35 @@ export class DuckDuckGoEngine implements SearchEngine {
     });
 
     // 202 is DuckDuckGo's challenge page, not a result page.
-    if (response.status === 202) throw new EngineChallengeError('DDG returned 202 challenge');
+    // fork: egress-proxy-ssrf — the no-script form POST only answers when the connection
+    // reads as a browser, which is the TLS-impersonating session tier; EngineSession skips
+    // that tier whenever a proxy carries the engine, and DDG challenges the plain POST every
+    // time. The plain lite GET with the same fields is what answered behind the squid for the
+    // whole pre-0.3.6 line, so a challenged POST retries exactly once as a GET before the
+    // challenge stands. Only 202 triggers it: a captcha page or error status rests directly,
+    // as measured.
+    let challenged = false;
+    if (response.status === 202) {
+      challenged = true;
+      const liteUrl = `${FORM_URL}?${new URLSearchParams({ q: query, kl, df: '' })}`;
+      response = await ddgSession.fetch(liteUrl, {
+        method: 'GET',
+        timeoutMs,
+        headers: {
+          'Accept-Language': options.language ?? 'en-US,en;q=0.9',
+          Referer: FORM_URL,
+          'Sec-Fetch-Site': 'same-origin',
+        },
+      });
+      if (response.status === 202) throw new EngineChallengeError('DDG returned 202 challenge');
+    }
 
     const results = this.parseResults(response.text, maxResults);
+    // A fallback that parsed to nothing was not answered: treat it as the challenge it
+    // stands in for — an empty success would hide a block behind an empty result set.
+    if (challenged && results.length === 0) {
+      throw new EngineChallengeError('DDG lite GET fallback returned no results after the 202 challenge');
+    }
     // A page that parsed to results is a result page, even if it carries a
     // captcha widget. A challenge page is a challenge whatever its status.
     if (results.length === 0 && isCaptchaHtml(response.text)) {
