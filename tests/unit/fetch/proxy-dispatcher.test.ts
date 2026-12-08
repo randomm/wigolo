@@ -248,6 +248,26 @@ describe('per-hop proxy decision', () => {
     expect(seen).toHaveLength(0);
   });
 
+  // fork: egress-proxy-ssrf — the container's sidecars (searxng, TEI embed/rerank) are reached
+  // by plain global `fetch`, which takes the installed dispatcher. Under USE_PROXY+PROXY_URL the
+  // fail-closed proxy refuses private ranges, so an operator who names those hosts in NO_PROXY
+  // must be honoured by the global agent — otherwise the whole search stack dies on `fetch
+  // failed`. The fetch-tier delegation contract is unaffected: httpFetch proxies EVERY hop in
+  // delegated mode via its own ProxyAgent, whatever this snapshot says (egress-proxy-http.test.ts).
+  it('honours the operator NO_PROXY list for global fetch under PROXY_URL', () => {
+    // beforeEach configured USE_PROXY + PROXY_URL.
+    process.env.NO_PROXY =
+      'localhost,127.0.0.1,wigolo-searxng,wigolo-tei-embed,wigolo-tei-rerank';
+    resetConfig();
+    installProxyDispatcher();
+
+    expect(shouldProxyHop('http://wigolo-searxng:8080/search?q=x')).toBe(false);
+    expect(shouldProxyHop('http://wigolo-tei-embed:8080/v1/embeddings')).toBe(false);
+    // Naming sidecars must not open the internet: everything else still proxies.
+    expect(shouldProxyHop('https://duckduckgo.com/html/?q=x')).toBe(true);
+    expect(shouldProxyHop('http://198.51.100.7/x')).toBe(true);
+  });
+
   it('skips an invalid proxy setting instead of throwing', () => {
     clearProxyEnv();
     process.env.USE_PROXY = '1';
