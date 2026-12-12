@@ -233,6 +233,29 @@ describe('DuckDuckGoEngine', () => {
       expect(fake.calls.filter((c) => c.method === 'GET' && c.url.includes('?'))).toHaveLength(1);
     });
 
+    it('a fallback served with a server error status is an engine error, not a challenge', async () => {
+      // WHY: an error status from the fallback is DDG being down, not DDG blocking
+      // us. Resting 10 minutes as a challenge misreads a transient 5xx as a block
+      // and hides the real reason from the ledger.
+      const fake = makeFakeBackend((url, init) =>
+        init.method === 'POST'
+          ? { status: 202, body: '' }
+          : url.includes('?')
+            ? { status: 503, body: 'DDG is busy' }
+            : { status: 200, body: '<form action="/lite/"></form>' },
+      );
+      _setTlsBackendForTests(fake.backend);
+
+      await expect(new DuckDuckGoEngine().search('q')).rejects.toThrow(/DDG returned 503/);
+
+      const dataDir = mkdtempSync(join(tmpdir(), 'wigolo-ddg-503-'));
+      vi.stubEnv('WIGOLO_DATA_DIR', dataDir);
+      resetConfig();
+      await expect(wrapWithRetryAndBreaker(new DuckDuckGoEngine(), { retryAttempts: 1 }).search('q')).rejects.toBeTruthy();
+      expect(readEngineRecord('duckduckgo')).toMatchObject({ reason: 'error' });
+      rmSync(dataDir, { recursive: true, force: true });
+    });
+
     it('a 403 challenge page is not followed by the fallback: it rests directly as today', async () => {
       const fake = makeFakeBackend((url, init) =>
         init.method === 'POST'
