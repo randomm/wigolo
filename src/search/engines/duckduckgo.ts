@@ -102,9 +102,12 @@ export class DuckDuckGoEngine implements SearchEngine {
     }
 
     const results = this.parseResults(response.text, maxResults);
-    // A fallback that parsed to nothing was not answered: treat it as the challenge it
-    // stands in for — an empty success would hide a block behind an empty result set.
-    if (challenged && results.length === 0) {
+    // A fallback that answered a page without results was not answered: treat it
+    // as the challenge it stands in for — an empty success would hide a block
+    // behind an empty result set. An ERROR status is not that: it goes to the
+    // engineHttpError gate below, so a transient 5xx rests as a generic error
+    // (and can retry) instead of being misread as a ten-minute challenge.
+    if (challenged && response.status >= 200 && response.status < 300 && results.length === 0) {
       throw new EngineChallengeError('DDG lite GET fallback returned no results after the 202 challenge');
     }
     // A page that parsed to results is a result page, even if it carries a
