@@ -46,7 +46,11 @@ repros only. PRs require an explicit human decision each time.
 
 ## Divergences (all on `main`)
 
-**Sync point: upstream v0.3.6 @ `8880101e` (2026-12-07).** The 2026-12-07 sync
+**Sync point: upstream v0.3.6 — both release lineages: main tip `8880101e`
+(audit pin, 2026-12-07) and the release commit `d700cff4` that the `v0.3.6`
+tag points at (merged 2026-12-08; the two are siblings — upstream released
+from a lineage cut at v0.3.5 and later rewrote `main` — the merge keeps the
+Containerfile's tag==package.json check satisfiable).** The 2026-12-07 sync
 replayed every surviving fork commit onto v0.3.6 per-commit (37 candidates,
 4 never picked: 3 drops as superseded by upstream features, 1 already-upstream
 CI fix picked empty — see the sync plan + audit under
@@ -69,6 +73,8 @@ the fork's twin was dropped as already-upstream.)
 | File area | Change | Why | Merge-conflict risk |
 |---|---|---|---|
 | `src/fetch/*` (http-client, browser-pool, tls-tier, playwright-tier, router) | opt-in egress delegation: resolved-IP SSRF enforcement delegated to the operator proxy (`WIGOLO_EGRESS_PROXY_ENFORCES_SSRF`); HTTP/TLS/PDF paths and the daemon Playwright go through it; a direct (non-delegated) browser egress attempt **refuses** instead of leaking; explicit `ProxyAgent` beats upstream's `EnvHttpProxyAgent`; under delegation **every** hop — loopback and IP literals included — goes through the proxy, upstream's loopback/`NO_PROXY` exemptions do not apply | safe egress for self-hosted agents behind a squid; a browser that ignores the proxy would silently defeat the whole model | medium — fetch is an active upstream area (v0.3.6 reworked proxy-dispatcher + browser-pool around it) |
+| `src/fetch/proxy-dispatcher.ts` | under `USE_PROXY`+`PROXY_URL` the global agent's `NO_PROXY` = loopback ∪ the operator's `NO_PROXY` (upstream pins it to loopback alone, which starves the plain `fetch()` calls to container sidecars — searxng, TEI — behind a fail-closed proxy); the fetch tier's delegated contract is untouched (its own `ProxyAgent` proxies every hop regardless) | containers reach sidecars by plain fetch; squid refuses their private addresses | medium — file is new upstream v0.3.6 plumbing |
+| `src/search/engines/duckduckgo.ts` | a challenged (202) form POST retries exactly once as a plain lite GET with the same fields; the fallback must answer 2xx/3xx with results or the challenge stands (error statuses go to `engineHttpError`, retryable); upstream's POST-only flow dies on every proxied connection because `EngineSession` skips the TLS-impersonating tier when proxied | the no-script endpoint passes the plain GET but challenges the plain POST — which is every connection in the proxy-delegated container | medium — engine is an active upstream area |
 
 ### engine disable list (`WIGOLO_DISABLE_ENGINES`)
 
