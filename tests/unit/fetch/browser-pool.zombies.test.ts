@@ -260,11 +260,21 @@ describe('browser-pool zombie guards (Task 0.4)', () => {
     state.gotoHang = true;
     const p1 = pool.fetchWithBrowser('https://a.example', {});
     const p2 = pool.fetchWithBrowser('https://b.example', {});
+    // Subscribe at CREATION. fireDisconnect() rejects both fetches, but the
+    // assertions only attach when their `await` line runs: p2 sits unhandled
+    // from that rejection until `await expect(p2)` executes, which is gated
+    // behind p1's assertion chain. Under CI CPU starvation that matcher chain
+    // takes a macrotask tick, Node's unhandled-rejection check wins the race,
+    // and vitest exits 1 ("Errors 1 error") with every test passing. Capturing
+    // the settlement here closes the window; the assertions keep the same
+    // meaning — a fulfilled fetch makes `.rejected` undefined and fails.
+    const s1 = p1.then((r) => ({ resolved: r }), (e) => ({ rejected: e }));
+    const s2 = p2.then((r) => ({ resolved: r }), (e) => ({ rejected: e }));
     await new Promise((r) => setTimeout(r, 10));
     fireDisconnect(); // kills in-flight goto + unhangs it via rejection
     state.gotoHang = false;
-    await expect(p1).rejects.toBeTruthy();
-    await expect(p2).rejects.toBeTruthy();
+    expect((await s1).rejected).toBeTruthy();
+    expect((await s2).rejected).toBeTruthy();
 
     // Pool now holds TWO stale contexts (both late releases). Each fetch that
     // pops one fails on newPage — and crucially must RETURN the slot (the fix)
