@@ -630,6 +630,7 @@ export function redditApiConfigured(cfg: Config = getConfig()): boolean {
  */
 export const SEARCH_ENGINE_NAMES: readonly string[] = [
   'bing',
+  'bing_browser',
   'duckduckgo',
   'wikipedia',
   'brave',

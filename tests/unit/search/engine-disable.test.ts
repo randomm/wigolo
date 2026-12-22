@@ -86,6 +86,8 @@ const GOLDEN_GENERAL: SerializedEntry[] = [
   { name: 'mojeek', weight: 0.8, secondary: true, quality: 'low', optIn: true },
   { name: 'marginalia', weight: 0.6, secondary: true, quality: 'low', optIn: true },
   { name: 'mwmbl', weight: 0.6, secondary: true, quality: 'low', optIn: true },
+  // upstream v0.4.0 last-resort browser lane (#806/#795); disable-able like any other engine
+  { name: 'bing_browser', weight: 1, quality: 'medium' },
 ];
 
 const GOLDEN_NEWS: SerializedEntry[] = [
@@ -361,7 +363,7 @@ describe('WIGOLO_DISABLE_ENGINES (QS-4)', () => {
     applyDisableList({ env: 'marginalia', settings: { disabledEngines: 'mojeek' } });
     const fromEnv = disabledSet();
 
-    expect(rosterNames(getGeneralEngines())).toEqual(['bing', 'duckduckgo', 'wikipedia', 'mojeek', 'mwmbl']);
+    expect(rosterNames(getGeneralEngines())).toEqual(['bing', 'duckduckgo', 'wikipedia', 'mojeek', 'mwmbl', 'bing_browser']);
     expect(serializeRoster(getNewsEngines())).toEqual(GOLDEN_NEWS);
 
     const noisy = disableTelemetry(cap.lines());
