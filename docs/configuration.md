@@ -47,6 +47,7 @@ wigolo config --cleanup cache              # cache|embeddings|models|browser|sea
 | `WIGOLO_RSS_FEEDS` | unset | Comma-separated feed URLs mixed into news-category results. |
 | `WIGOLO_MULTI_QUERY_MAX` | `10` | Cap on query variants accepted in one array-query search. |
 | `WIGOLO_MULTI_QUERY_CONCURRENCY` | `5` | How many variants dispatch in parallel. |
+| `WIGOLO_DISABLE_ENGINES` | unset | **fork** — comma-separated engine names removed from every roster, including plugin-loaded engines and opt-in engines. Takes precedence over `search_engines`: a disabled engine cannot be named back in. Also settable as `disabledEngines` in `config.json`. |
 
 What the backends mean:
 
@@ -85,6 +86,7 @@ The legacy sidecar has its own knobs when you opt in: `WIGOLO_SEARXNG_URL` (use 
 | `WIGOLO_FETCH_ALLOW_PRIVATE` | `false` | Allow fetching private/loopback address targets (SSRF guard override for local dev servers). |
 | `USE_PROXY` / `PROXY_URL` | off | Route fetches through an HTTP(S) proxy. Credentials in the URL are moved to the OS keychain; only the credential-free URL is persisted. |
 | `HTTPS_PROXY` / `HTTP_PROXY` / `NO_PROXY` / `ALL_PROXY` | unset | Standard proxy variables for search engines and the HTTP fetch tier, used when `USE_PROXY` with `PROXY_URL` is not active. `HTTP(S)_PROXY` with `NO_PROXY` apply per host, the same way Node's own proxy agent reads them; `ALL_PROXY` alone sends every request through the proxy. The browser tier uses only `USE_PROXY` with `PROXY_URL`, and the TLS-impersonation tier connects directly. A search engine request that a proxy applies to goes out as a plain request through the proxy, and its transport is reported as `degraded`. A local SearXNG process inherits these variables but not `PROXY_URL`; the Docker SearXNG container gets neither. Loopback hosts stay direct under `PROXY_URL` and `ALL_PROXY`. A proxied request is not pinned to the address wigolo validated, because the proxy resolves the name; direct requests keep that pin. An invalid proxy URL is logged and ignored. |
+| `WIGOLO_EGRESS_PROXY_ENFORCES_SSRF` | off | **fork** — with `USE_PROXY` + `PROXY_URL` set, delegate SSRF enforcement to your proxy: every fetch-tier hop (HTTP, TLS-impersonation, PDF probe) goes through it and `NO_PROXY` is ignored there, a daemon-launched Playwright starts through it, and a browser that would egress **direct** is refused instead of leaking. The proxy must deny private ranges; a misconfigured combination fails closed. Launch hardening is verified before the mode announces itself: the daemon startup log carries `egress: delegated` (or the refusal); a misconfigured combination fails closed on the first fetch. |
 | `WIGOLO_TLS_TIER` | `off` | TLS-impersonation fetch tier: `off`, `auto` (only on an anti-bot signal), `on` (try first for cold domains). Improves reliability on sites that reject generic HTTP clients. This setting covers page fetches only: the Bing search engines use the same component whenever it is installed, with one fixed browser identity. |
 | `WIGOLO_STEALTH` | `auto` | Browser-tier fingerprint hardening: `off`, `auto` (only on challenge escalations), `on` (every browser fetch). |
 | `WIGOLO_TLS_BROWSER` | `chrome_142` | Browser profile the TLS tier presents. Allowlisted to `chrome\|firefox\|safari\|edge\|opera` + version; invalid values fall back safely. |
@@ -104,12 +106,14 @@ For fetching pages behind a login with your own browser session: `WIGOLO_CDP_URL
 | `WIGOLO_RERANKER_MODEL` | `bge-reranker-v2-m3` | Model name sent to the remote endpoint; the local model runs on device. |
 | `WIGOLO_RERANK_API_BASE` | unset | Remote service base URL; Wigolo sends `POST <base>/rerank`. Required for `remote`. |
 | `WIGOLO_RERANK_API_KEY` | unset | Optional Bearer token for the remote endpoint. Requires HTTPS unless the endpoint is on loopback (`localhost`, `127.x`, `[::1]`). Read from env or keychain; never persisted in `config.json`. |
+| `WIGOLO_RERANK_API_FORMAT` | `cohere` | Response contract for a remote reranker: `cohere` (default; sends `{model, query, documents, top_n}`, expects `{results:[…]}`) or `tei` (Text Embeddings Inference: sends `{query, texts}`, expects a bare `[{index, score}]` array). Parsed case-insensitively with trimming; an unknown value falls back to `cohere`. |
 | `WIGOLO_RERANKER_REQUEST_TIMEOUT_MS` | `30000` | Remote request timeout in milliseconds. |
 | `WIGOLO_EMBEDDING_MODEL` | `BAAI/bge-small-en-v1.5` | Embedding model for the semantic cache index and `find_similar`. Also the model name sent to a remote endpoint. |
 | `WIGOLO_EMBEDDING_API_BASE` | unset | OpenAI-compatible base URL. Wigolo sends `POST <base>/embeddings`. When unset, the bundled embedding model runs in-process. |
 | `WIGOLO_EMBEDDING_API_KEY` | unset | Optional Bearer token for the remote endpoint. Requires HTTPS unless the endpoint is on loopback (`localhost`, `127.x`, `[::1]`). Read from env or keychain. Never persisted in `config.json`. |
 | `WIGOLO_EMBEDDING_REQUEST_TIMEOUT_MS` | `30000` | Remote embedding request timeout in milliseconds. A bad value falls back to the default. |
 | `WIGOLO_RELEVANCE_THRESHOLD` | `0` | Drop search results below this reranker score (0 = keep all). |
+| `WIGOLO_ONNX_THREADS` | `0` | **fork** — cap the ONNX Runtime intra-op thread pool (0 = ORT default, sized from host CPUs). In a CPU-capped container ORT still spawns host-CPU-count threads and starves: set it to the container quota. |
 
 Selecting a backend does not enable the ML reranker at default search depth. A deep search downloads the local model on first use unless setup or warmup already cached it. To use a remote endpoint instead, set the following variables.
 
@@ -121,6 +125,8 @@ export WIGOLO_RERANKER_MODEL=bge-reranker-v2-m3
 ```
 
 Wigolo sends `{ "model": "...", "query": "...", "documents": ["..."], "top_n": 2 }` to `/rerank`. The response must contain `results` with at least `top_n` entries shaped `{ "index": 0, "relevance_score": 0.9 }` (or `score`); if the service scores every document, Wigolo keeps the best `top_n`. Indexes refer to the original document order. This is a Cohere-style contract; OpenAI does not define a universal rerank API. Queries and candidate text are sent to the configured endpoint. Remote mode does not download the local model. `warmup` and `doctor` check configuration without contacting the endpoint; the first rerank request verifies service availability. Search falls back to its existing ordering if the endpoint fails.
+
+To point Wigolo at a [Text Embeddings Inference](https://huggingface.co/docs/text-embeddings-inference) reranker instead, set `WIGOLO_RERANK_API_FORMAT=tei`. TEI serves reranking at `/rerank` on its root, so set `WIGOLO_RERANK_API_BASE` to the TEI root URL (e.g. `http://127.0.0.1:8081`) — **not** with a `/v1` suffix as the Cohere-style example above uses. TEI scores every document and ignores any top-n request; Wigolo keeps the best `top_n`. A response that omits any document fails loudly and search falls back to its existing ordering.
 
 ## Remote embeddings
 

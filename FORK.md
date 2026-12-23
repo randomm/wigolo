@@ -46,41 +46,75 @@ repros only. PRs require an explicit human decision each time.
 
 ## Divergences (all on `main`)
 
-### ORT resource + egress-proxy hardening (from `halo/v0.3.1`, cherry-picked 2026-10-31)
+**Sync point: upstream v0.4.0 — release tag `aa73546e` (2026-12-14).** The
+2026-12-21 sync replayed every surviving fork commit onto v0.4.0 per-commit
+(49 candidates: 26 KEEP_REBASE, 14 KEEP_AS_IS, 9 UPDATE_REWRITE, 0 dropped;
+upstream main's 19 post-tag commits deliberately excluded — see the sync plan
+under `docs/superpowers/plans/2026-12-21-upstream-sync-v040.md`). Landing is by
+PR; the agent never force-pushes `main`.
+
+### ORT resource caps + fastembed batch bound
 
 | File area | Change | Why | Merge-conflict risk |
 |---|---|---|---|
-| `src/util/onnx-threads.ts` + `src/config.ts` | `WIGOLO_ONNX_THREADS` caps ORT intra-op pool (embedder + reranker) | ORT sizes pool from host CPUs, ignores container CFS quota: 32-thread host + `--cpus=4` → embedding 37s vs 3.7s, rerank 99s vs 11s, event-loop starvation → fetch timeouts | low |
-| `src/embedding/fastembed-provider.ts` | fastembed batch cap; threads applied before model load | ORT memory arena stays bounded | medium — upstream touches idle-unload/generation logic here (conflict resolved once already) |
-| `src/search/reranker/transformers-rerank-provider.ts` | score in batches | bounded ORT arena | low |
-| `src/fetch/*` (3 commits) | opt-in egress proxy: resolved-IP SSRF enforcement delegated to proxy; TLS tier + PDF probe routed via it; daemon Playwright launched through it; direct browser egress refused | safe egress for self-hosted agents | medium — fetch is an active upstream area |
+| `src/util/onnx-threads.ts` + `src/config.ts` | `WIGOLO_ONNX_THREADS` caps the ORT intra-op pool (embedder + reranker), applied before model load | ORT sizes the pool from host CPUs, ignores container CFS quota: 32-thread host + `--cpus=4` → embedding 37s vs 3.7s, rerank 99s vs 11s, event-loop starvation → fetch timeouts | low |
+| `src/embedding/fastembed-provider.ts` | `FASTEMBED_MAX_BATCH = 8` bounds the embed batch arena | unbounded batches × bounded cores OOM-killed the container | medium — upstream touches idle-unload/generation here |
 
-`halo/v0.2.1` was checked: its commits are earlier twins of the above
-(the `amend!` commit only deleted pre-v0.3.1 code we never had) and the #630
-pre-aborted-signal guard is already upstream. Nothing lost from that branch.
+(rerank scoring batches: upstream `ba0341c3` shipped `RERANK_BATCH_SIZE = 8` —
+the fork's twin was dropped as already-upstream.)
 
-### bing bait-SERP guard + thin_pool gate (commit `93d74858`)
+### egress-proxy delegation (self-hosted containers)
 
-| File | Change | Why | Merge-conflict risk |
+| File area | Change | Why | Merge-conflict risk |
 |---|---|---|---|
-| `src/search/engines/bing.ts` | New exported `looksLikeBaitSerp()`; `search()` drops bait SERPs (mean `lexicalAlignment` < 0.05 over ≥3 results) after one UA-rotation refetch | Bing intermittently serves cookieless scrapers HTTP-200 bait SERPs (verified 2026-10-31: prediction-market/telecom pages for a Node.js query). Parser fine; only relevance fake | medium — upstream touches bing retry/UA logic |
-| `src/search/core/core-provider.ts` | Zero-lexical junk-floor gate fires on `thin_pool` too, not only `pool_collapsed` | Live incident was thin_pool-shaped (DDG rate-limited + bing bait, ≤2 contributors): collapse-only gate stayed inert, top-1 exemption surfaced confident junk, `research` snowballed it | low — one predicate, well-commented |
-| `tests/unit/search/engines/bing-bait.test.ts` | New table-driven tests incl. live fixture | Locks bait shape; keeps fix honest across rebases | none (new file) |
+| `src/fetch/*` (http-client, browser-pool, tls-tier, playwright-tier, router) | opt-in egress delegation: resolved-IP SSRF enforcement delegated to the operator proxy (`WIGOLO_EGRESS_PROXY_ENFORCES_SSRF`); HTTP/TLS/PDF paths and the daemon Playwright go through it; a direct (non-delegated) browser egress attempt **refuses** instead of leaking; explicit `ProxyAgent` beats upstream's `EnvHttpProxyAgent`; under delegation **every** hop — loopback and IP literals included — goes through the proxy, upstream's loopback/`NO_PROXY` exemptions do not apply | safe egress for self-hosted agents behind a squid; a browser that ignores the proxy would silently defeat the whole model | medium — fetch is an active upstream area (v0.3.6 + v0.4.0 reworked proxy-dispatcher, browser-pool and pacing around it) |
+| `src/fetch/proxy-dispatcher.ts` | under `USE_PROXY`+`PROXY_URL` the global agent's `NO_PROXY` = loopback ∪ the operator's `NO_PROXY` (upstream pins it to loopback alone, which starves the plain `fetch()` calls to container sidecars — searxng, TEI — behind a fail-closed proxy); the fetch tier's delegated contract is untouched (its own `ProxyAgent` proxies every hop regardless) | containers reach sidecars by plain fetch; squid refuses their private addresses | medium — file is new upstream v0.3.6 plumbing |
+| `src/search/engines/duckduckgo.ts` | a challenged (202) form POST retries exactly once as a plain lite GET with the same fields; the fallback must answer 2xx/3xx with results or the challenge stands (error statuses go to `engineHttpError`, retryable); upstream's POST-only flow dies on every proxied connection because `EngineSession` skips the TLS-impersonating tier when proxied | the no-script endpoint passes the plain GET but challenges the plain POST — which is every connection in the proxy-delegated container | medium — engine is an active upstream area |
 
-After every rebase on upstream: `npx vitest run tests/unit/search/engines/bing-*.test.ts tests/unit/search/core/core-provider-score-floor.test.ts tests/unit/search/core/score-floor*.test.ts tests/unit/search/degraded-recovery.test.ts`
+### engine disable list (`WIGOLO_DISABLE_ENGINES`)
 
-### plugin engines respect the disable list (post-v0.3.2 rebase)
-
-| File | Change | Why | Merge-conflict risk |
+| File area | Change | Why | Merge-conflict risk |
 |---|---|---|---|
-| `src/search/core/verticals/general.ts` | `getGeneralEngines()` re-filters the merged built-in+plugin roster through `filterDisabledEngines` | Upstream `cba8623c` appends plugin engines AFTER the built-in filter runs — without this, `WIGOLO_DISABLE_ENGINES` cannot take a plugin engine out of the pool | low — one line, commented `// halo:` |
-| `src/config.ts` (`parseDisabledEngines`) | Unknown tokens are KEPT in `searchDisabledEngines` (warn reworded: "apply only to plugin-loaded engines") instead of dropped | Plugin engine names are not in the built-in `SEARCH_ENGINE_NAMES` registry; an unknown token can only match an engine whose `name` equals it, so typos stay inert | low — one predicate + message; contract pin in `engine-disable-verticals.test.ts` (d) updated to match |
-| `tests/unit/search/engine-disable-plugins.test.ts` | New RED→GREEN suite (drop / keep / empty-roster-guard) | Locks the behavior across rebases | none (new file) |
+| `src/config.ts` (`parseDisabledEngines`/`filterDisabledEngines`/`filterDisabledEngineList`) | roster filtering applied to every vertical roster, the hybrid/CLI rosters (#28), and the merged built-in+plugin roster (upstream appends plugins AFTER the built-in filter — the fork re-filters post-merge); unknown tokens are kept (they can only match plugin-loaded names) | operator control: take any engine out of the pool, including plugins | low-medium — upstream #740 made mojeek/marginalia/mwmbl opt-in; the two mechanisms compose: **disable beats opt-in** (a disabled engine is absent from every roster, so `search_engines` cannot name it back — pinned in `opt-in-engines.test.ts`) |
+| `tests/unit/search/engine-disable*.test.ts` | goldens pin the post-v0.4.0 roster (opt-in flags, mwmbl, `bing_browser` last-resort lane in `SEARCH_ENGINE_NAMES`) | locks across rebases | none |
 
-Known upstream gaps found while debugging (candidates for issue reports, no PRs):
-1. `research` has no cache-bypass flag (`search` has `--force-refresh`); a
-   poisoned local cache re-serves junk into synthesis indefinitely.
-2. `hasTemporalIntent` misses "current stable <X> version" → no recency boost;
+### engine fixes (arxiv / dblp / openreview)
+
+| File | Change | Why |
+|---|---|---|
+| `src/search/engines/arxiv.ts` | HTTPS URL, static identifying UA, `engineHttpError` mapping, 3 s min-interval pacing floor | arXiv throttles keyless scrapers; plain HTTP + no UA invited 403s |
+| `src/search/engines/dblp.ts` | static identifying UA; HTTP 202 (Anubis bot challenge) raises `EngineChallengeError` → engine rests instead of retry-storming | upstream deleted the UA pool and added the challenge class; rest-on-challenge is the at-least-equal port |
+| `src/search/engines/openreview.ts` | sends `term`, not legacy `query` | api2 rejects `query` with 400 |
+
+### enrichment cache reads (`WIGOLO_ENRICH_*`) — fork feature
+
+`src/search/enrich-cache.ts` + call sites in `src/search/content-fetch.ts` and
+`src/research/pipeline.ts` (and the legacy orchestrator): the search
+result-enrichment stage and research source gathering serve eligible
+`url_cache` rows instead of re-fetching/re-rendering pages they already hold.
+Intent-keyed two-tier policy: temporal-intent queries accept only rows inside
+`WIGOLO_ENRICH_TEMPORAL_MAX_AGE_MIN` (default 15; `0` disables); evergreen
+queries accept stale-within-grace rows (`WIGOLO_ENRICH_EVERGREEN_STALE_GRACE_HOURS`,
+default 24) flagged `content_stale` (+ `content_cached`/`content_cached_at`).
+Never served: blank markdown, `shell`-labelled captures, error-status rows,
+budget-clipped (`enrichTruncated`) rows. **Read-gated:** serving happens only
+on calls that read pages (`read: 1`-`3`, `answer`/`stream_answer`,
+`include_full_markdown: true`, `search_depth: deep`); `read: 0`, `fast` and
+images searches never consult it, and cache-provenance flags are stripped
+with the body wherever upstream strips page text (`page-read.ts`,
+`core-provider.ts`, `searxng-orchestrator.ts`). `force_refresh: true` (also
+new on `research`) bypasses. Upstream writes `url_cache` but never reads it —
+expect these files on every rebase.
+
+### remote reranker TEI contract (`WIGOLO_RERANK_API_FORMAT=cohere\|tei`)
+
+`src/search/reranker/remote-rerank-provider.ts`: `tei` speaks Text Embeddings
+Inference natively (`{query, texts}` in, bare `[{index, score}]` out, base URL
+at the TEI root — no `/v1`). Upstream ships only the Cohere-shaped contract.
+
+### Known upstream gaps (candidates for issue reports, no PRs)
+
+1. `hasTemporalIntent` misses "current stable <X> version" → no recency boost;
    stale v5/v6 release pages rank ~0.94 for current-version queries.
 
 ## Local runtime (outside the repo — not part of any merge)
