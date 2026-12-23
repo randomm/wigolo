@@ -1,4 +1,4 @@
-// halo: egress-proxy-ssrf — fork-only tests for the egress-mode predicate, the refusal classifier
+// fork: egress-proxy-ssrf — fork-only tests for the egress-mode predicate, the refusal classifier
 // and the npm-undici ProxyAgent / Node bundled-fetch pairing the patch depends on.
 import { readFileSync } from 'node:fs';
 import { createServer as createHttpsServer, type Server as HttpsServer } from 'node:https';

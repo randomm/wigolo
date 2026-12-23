@@ -1,4 +1,4 @@
-// halo: egress-proxy-ssrf — fork-only. Router side paths: no direct-egress challenge retry and no
+// fork: egress-proxy-ssrf — fork-only. Router side paths: no direct-egress challenge retry and no
 // escape-hatch rung while delegation is requested, and the PDF probe uses the egress proxy.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetConfig } from '../../../src/config.js';

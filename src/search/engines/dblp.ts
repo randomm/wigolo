@@ -96,10 +96,10 @@ export class DblpEngine implements SearchEngine {
 
     const response = await fetch(url, {
       signal: AbortSignal.timeout(timeoutMs),
-      headers: { Accept: 'application/json', 'User-Agent': 'wigolo/0.1 (https://github.com/KnockOutEZ/wigolo)' }, // halo: dblp-202 — descriptive UA (Anubis blocks the default one)
+      headers: { Accept: 'application/json', 'User-Agent': 'wigolo/0.1 (https://github.com/KnockOutEZ/wigolo)' }, // fork: dblp-202 — descriptive UA (Anubis blocks the default one)
     });
 
-    // halo: dblp-202 — DBLP sits behind Anubis, whose bot challenge is served as
+    // fork: dblp-202 — DBLP sits behind Anubis, whose bot challenge is served as
     // HTTP 202 — a 2xx carrying no JSON. Parsing it as success made the block
     // invisible (no throw → no breaker, no telemetry). EngineChallengeError
     // matches upstream's no-retry-on-challenge + rest policy (2026-11-30 audit

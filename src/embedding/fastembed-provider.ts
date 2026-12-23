@@ -214,7 +214,7 @@ export class FastembedEmbedProvider implements EmbedProvider {
       const cap = this.maxTextLength;
       const inputs = cap > 0 ? texts.map((t) => (t.length > cap ? t.slice(0, cap) : t)) : texts;
       const out: Float32Array[] = [];
-      // halo: embed-batch-cap — ORT builds one arena sized to the whole batch;
+      // fork: embed-batch-cap — ORT builds one arena sized to the whole batch;
       // inputs.length means a single batch of everything, which unbounded input
       // lists turn into OOM kills. Cap the batch like the reranker patch does.
       for await (const batch of model.embed(inputs, Math.min(inputs.length, FASTEMBED_MAX_BATCH))) {

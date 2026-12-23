@@ -14,7 +14,7 @@ vi.mock('../../../../src/search/validator.js', () => ({
   validateLinks: async <T>(results: T[]) => results,
 }));
 
-// halo: this file pins the SEARCH-cache key contract. The fork's enrichment
+// fork: this file pins the SEARCH-cache key contract. The fork's enrichment
 // cache reads url_cache, so an earlier read:3 call in the same test would
 // serve the later read:1 call's page and make its fetch count 0 — a
 // different feature with its own suites (enrich-cache.test.ts,

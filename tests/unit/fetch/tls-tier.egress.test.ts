@@ -1,4 +1,4 @@
-// halo: egress-proxy-ssrf — fork-only. The TLS tier hands wreq the egress proxy explicitly in
+// fork: egress-proxy-ssrf — fork-only. The TLS tier hands wreq the egress proxy explicitly in
 // delegated mode, refuses in misconfigured mode, and is unchanged in strict mode.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 

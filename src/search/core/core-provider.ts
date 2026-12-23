@@ -153,7 +153,7 @@ async function raceDeadline(work: Promise<unknown>, deadline: number): Promise<v
   }
 }
 
-// halo: the fork's enrichment cache also stamps cache provenance next to the
+// fork: the fork's enrichment cache also stamps cache provenance next to the
 // body — a call that does not read pages must get neither the text nor the
 // claim that an earlier call served it from cache.
 function withoutPageText(item: SearchResultItem): SearchResultItem {
@@ -878,7 +878,7 @@ export class CoreSearchProvider implements SearchProvider {
         // even a many-result include_domains search stays on the fast auto path.
         await fetchContentForResults(readPlan.exact ? items.slice(0, readPlan.limit) : items, ctx.router, {
           ...readOptions(),
-          // halo: enrichment cache lookup is intent-keyed (owner decision
+          // fork: enrichment cache lookup is intent-keyed (owner decision
           // 2026-11-30-enrichment-cache-approach). forceRefresh and the char /
           // timeout / deadline options already come from readOptions().
           temporal: queries.some((q) => hasTemporalIntent(q)),

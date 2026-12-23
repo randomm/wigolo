@@ -1,4 +1,4 @@
-// halo: egress-proxy-ssrf (fork-only patch; Upstream-Status: not-submitted)
+// fork: egress-proxy-ssrf (fork-only patch; Upstream-Status: not-submitted)
 /**
  * Delegate RESOLVED-IP SSRF enforcement to an operator-run egress proxy.
  *

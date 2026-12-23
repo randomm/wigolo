@@ -27,7 +27,7 @@ import { buildSearchCacheKey, cacheSearchResults, getCachedSearchResults } from 
 import { normaliseEngineList } from '../../util/engine-list.js';
 import { fetchContentForResults, type FetchContentContext } from '../content-fetch.js';
 import { readObjectiveTargets, recordPageReads, type ObjectiveReadMemo } from '../objective-reads.js';
-import { hasTemporalIntent } from '../core/recency-boost.js'; // halo: enrichment cache
+import { hasTemporalIntent } from '../core/recency-boost.js'; // fork: enrichment cache
 import { pageReadPlan } from '../page-read.js';
 import { getConfig } from '../../config.js';
 import { resolveMode } from '../../util/mode.js';
@@ -128,7 +128,7 @@ export function legacyCacheKey(query: string | string[], input: SearchInput, mod
 
 // A call that does not read pages must not get page text an earlier call stored.
 export function withoutPageText(results: SearchResultItem[]): SearchResultItem[] {
-  // halo: the fork's enrichment cache stamps cache provenance next to the body;
+  // fork: the fork's enrichment cache stamps cache provenance next to the body;
   // a non-reading call must get neither the text nor the provenance claim.
   return results.map(
     ({
@@ -450,7 +450,7 @@ async function runLegacyBatch(input: SearchInput, ctx: SearchContext, errors: st
       const fetchStart = Date.now();
       await fetchContentForResults(readPlan.exact ? results.slice(0, readPlan.limit) : results, router, {
         ...readOptions(),
-        // halo: enrichment cache lookup is intent-keyed; forceRefresh and the
+        // fork: enrichment cache lookup is intent-keyed; forceRefresh and the
         // char/timeout/deadline options already come from readOptions().
         temporal: hasTemporalIntent(
           Array.isArray(input.query) ? input.query.join(' ') : input.query,
@@ -709,7 +709,7 @@ async function runLegacyBatch(input: SearchInput, ctx: SearchContext, errors: st
     const fetchStart = Date.now();
     await fetchContentForResults(readPlan.exact ? results.slice(0, readPlan.limit) : results, router, {
       ...readOptions(),
-      // halo: enrichment cache lookup is intent-keyed; forceRefresh and the
+      // fork: enrichment cache lookup is intent-keyed; forceRefresh and the
       // char/timeout/deadline options already come from readOptions().
       temporal: hasTemporalIntent(
         Array.isArray(input.query) ? input.query.join(' ') : input.query,

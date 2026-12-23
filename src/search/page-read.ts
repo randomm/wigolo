@@ -75,7 +75,7 @@ export function capMergedPageReads(input: SearchInput, results: SearchResultItem
 }
 
 export function withoutReadOutcome(r: SearchResultItem): SearchResultItem {
-  // halo: cache provenance travels with the body it describes — strip it alongside
+  // fork: cache provenance travels with the body it describes — strip it alongside
   // the read-outcome fields upstream strips here.
   const {
     markdown_content,

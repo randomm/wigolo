@@ -1,4 +1,4 @@
-// halo: egress-proxy-ssrf — test helper, fork-only.
+// fork: egress-proxy-ssrf — test helper, fork-only.
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import { connect as netConnect, type Socket } from 'node:net';
 
