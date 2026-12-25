@@ -10,6 +10,21 @@
 - **fork** `WIGOLO_ONNX_THREADS` caps the CPU threads the on-device embedding/rerank models may use, for containers with a hard CPU quota.
 - **fork** engine fixes: arXiv queries go over HTTPS with an identifying User-Agent (the plain-HTTP endpoint died behind a 443-only proxy), DBLP `202` challenges rest the engine instead of hammering it, and OpenReview passes the query as `term`.
 
+- **fork** `fetch` reads long pages in windows: `start_index` resumes where the last call stopped, and `total_chars` / `next_start_index` say how much is left. Windows reassemble the page exactly, from the cache or live. `include_link_text: true` adds `link_details`: each link's text and the heading it sits under.
+- **fork** `diff` accepts `content_hash` on both sides, and over MCP and REST it can now compare a cached page with a live fetch, as the shell does.
+- **fork** `agent` takes `force_refresh`, and otherwise reuses pages already in the cache under the same rules as `research`.
+
+### Changed
+- **fork** `research`, `agent`, `find_similar`, the one-shot CLI and the shell now share one direct engine pool, built from the core search roster. Engine rests, pacing, plugins and `WIGOLO_DISABLE_ENGINES` apply in all of them.
+- **fork** An engine that answers with `Retry-After` is not retried within the same search call.
+- **fork** Searches still running when `research` reaches its time limit are cancelled, and the last-resort browser search no longer runs past the search deadline.
+
+### Fixed
+- **fork** Search-result link validation checks every address, including each redirect, against the private-network guard and uses the configured egress proxy.
+- **fork** On a redirect to another host or port, or from https to http, `fetch` drops every credential header. Before, only `Cookie` was dropped.
+- **fork** `diff <url>` in the shell compared the live page with itself once the fetch had replaced the cached copy, and cut long pages short. It now reads the cached copy first and compares whole pages.
+- **fork** The advertised tool schemas match what the server accepts: `crawl` lists `strategy: "auto"`, `extract` lists `execution_mode`, and the `cache` limit default reads 5. The SDKs gained `search.objective` and `research.force_refresh`.
+
 ## v0.4.0 — 2026-12-14
 
 Search that works. A default search ranks results without a model, opens no result pages unless asked (`read: N`, at most three) and returns five results. It refuses more off-topic result sets: a set matched on one query word no longer passes, the check also runs on the ranked results a search returns, and pages found only through an automatic rewrite, or that only repeat the query, no longer carry a set. Bing and DuckDuckGo are each sent requests as one fixed browser, engine rests survive restarts, requests to an engine are paced, and a search shares one engine deadline and returns once two independent engines agree. When no direct engine gives a usable answer, Bing is searched once through an installed Edge or Chrome. An optional `objective` orders the results. The server stops cleanly on SIGINT and SIGTERM, and `wigolo doctor` exits 1 when a check fails.

@@ -233,3 +233,33 @@ describe('dispatchTool — URL-bearing routes run the serve-mode target guard', 
     expect((r.body as { error_reason: string }).error_reason).toBe('not_implemented');
   });
 });
+
+// diff can fetch its new side live, so it owes the same serve-mode target check
+// as every other tool that fetches a caller's URL.
+describe('dispatchTool — diff serve-mode target guard', () => {
+  const served = (): DispatchContext => ({ ...fakeCtx(), bindIsLoopback: false });
+
+  it.each([
+    ['new.url', { old: { markdown: 'a' }, new: { url: 'http://127.0.0.1:8080/x' } }],
+    ['old.url when new is omitted', { old: { url: 'http://127.0.0.1:8080/x' } }],
+    ['new.url equal to old.url', { old: { url: 'http://127.0.0.1:8080/x' }, new: { url: 'http://127.0.0.1:8080/x' } }],
+    ['old.url beside old.markdown, new omitted', { old: { markdown: 'a', url: 'http://127.0.0.1:8080/x' } }],
+    ['new.url beside a null markdown', { old: { markdown: 'a' }, new: { markdown: null, url: 'http://127.0.0.1:8080/x' } }],
+    ['a loopback hostname', { old: { markdown: 'a' }, new: { url: 'http://localhost:8080/x' } }],
+  ])('refuses a loopback target in %s', async (_name, input) => {
+    vi.mocked(handleDiff).mockReset();
+    const r = await dispatchTool('diff', input, served());
+    expect(r.status).toBe(400);
+    expect(handleDiff).not.toHaveBeenCalled();
+  });
+
+  it('does not check a URL that inline markdown makes unused', async () => {
+    vi.mocked(handleDiff).mockResolvedValue({ ok: true, data: { changed: false } } as never);
+    const r = await dispatchTool(
+      'diff',
+      { old: { markdown: 'a' }, new: { markdown: 'b', url: 'http://127.0.0.1/x' } },
+      served(),
+    );
+    expect(r.status).toBe(200);
+  });
+});

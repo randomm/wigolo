@@ -112,6 +112,29 @@ expect these files on every rebase.
 Inference natively (`{query, texts}` in, bare `[{index, score}]` out, base URL
 at the TEI root — no `/v1`). Upstream ships only the Cohere-shaped contract.
 
+### agent-facing search and fetch improvements
+
+| Files | Change | Why | Merge-conflict risk |
+|---|---|---|---|
+| `src/tools/fetch.ts`, `src/search/{tokens,truncate}.ts`, `src/extraction/markdown.ts` | `start_index` / `total_chars` / `next_start_index` windows and opt-in `link_details` | an agent could not read past the output budget, and links came without text | high in `tools/fetch.ts` (the budget code is restructured), medium elsewhere |
+| `src/search/engine-pool.ts` (new), `src/plugins/runtime.ts` (new), `src/server.ts`, `src/cli/{tool-run,shell}.ts`, `src/research/pipeline.ts` | one direct engine pool derived from `getGeneralEngines()` | the hand-written Bing + DuckDuckGo pools skipped engine rests, pacing and plugins | medium: upstream still builds bare pools in these files |
+| `src/agent/{executor,pipeline}.ts`, `src/tools/agent.ts` | enrichment-cache reads, `force_refresh`, URL guard before every fetch, abort on timeout | `agent` re-fetched pages the cache already held | medium |
+| `src/search/core/{orchestrator,core-provider}.ts`, `src/search/engines/engine-base.ts` | no in-call retry after `Retry-After`; the last-resort lane is capped by the search deadline; `research` cancels searches it no longer waits for | wasted requests kept engines rate-limited | medium |
+| `src/tools/diff.ts`, `src/cache/store.ts`, `src/repl/commands/diff.ts`, `src/daemon/rest/dispatch.ts` | `content_hash` lookup; cached side read before an uncapped live fetch; same behaviour on every transport | `content_hash` was advertised but ignored, and the shell diffed a page against itself | medium |
+| `src/server/tool-schemas.ts`, `sdks/` | schemas and SDK manifests match what the server accepts | drift | high: upstream edits these every release |
+| `src/search/validator.ts`, `src/fetch/redirect-headers.ts` (new), `src/fetch/{http-client,tls-tier}.ts` | guarded link validation; all credential headers dropped on cross-origin redirects | private-network requests and leaked `Authorization` headers | medium |
+
+In-flight HTTP engine requests are deliberately not aborted at the pool's soft
+deadline: their own timeout bounds them, and the real outcome feeds the health ledger.
+
+After a rebase:
+
+```bash
+npx vitest run tests/unit/tools tests/unit/agent tests/unit/research tests/unit/search \
+  tests/unit/fetch/redirect-credentials.test.ts tests/unit/server tests/unit/extraction/link-details.test.ts
+(cd sdks/typescript && npx vitest run)
+```
+
 ### Known upstream gaps (candidates for issue reports, no PRs)
 
 1. `hasTemporalIntent` misses "current stable <X> version" → no recency boost;
