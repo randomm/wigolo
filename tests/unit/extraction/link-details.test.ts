@@ -67,4 +67,16 @@ describe('extractLinkDetails (fork: include_link_text)', () => {
     const details = extractLinkDetails('[Price \\* 2](https://p.example/)');
     expect(details[0].text).toBe('Price * 2');
   });
+
+  it('does not cut link text through an emoji', () => {
+    const [d] = extractLinkDetails(`[${'a'.repeat(199)}\u{1F600}](https://example.com/x)`);
+    expect(d.text).toBe('a'.repeat(199));
+  });
+
+  it('stays fast on a page of unclosed image brackets', () => {
+    const started = Date.now();
+    extractLinkDetails('[!['.repeat(40_000));
+    // Seconds of regex backtracking would block every other request.
+    expect(Date.now() - started).toBeLessThan(3_000);
+  }, 60_000);
 });

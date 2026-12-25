@@ -183,7 +183,8 @@ const LINK_TARGET = String.raw`\(\s*` + LINK_DEST + LINK_TAIL;
 // A bare destination here cannot start with `<` or whitespace, so each image
 // parses one way. Plain text cannot hold `[`, so an unclosed `[` stops at the
 // next one.
-const INNER_IMAGE = String.raw`!\[[^\]]*\]\(\s*(?:<` + ANGLE_DEST + String.raw`>|(?![<\s])` + BARE_DEST + ')' + LINK_TAIL;
+// fork: the alt text is bounded, or a page of unclosed `[![` costs seconds of backtracking.
+const INNER_IMAGE = String.raw`!\[[^\]]{0,1000}\]\(\s*(?:<` + ANGLE_DEST + String.raw`>|(?![<\s])` + BARE_DEST + ')' + LINK_TAIL;
 const LINK_TEXT = String.raw`\[(?:` + INNER_IMAGE + String.raw`|[^\][!]|!(?!\[))*\]`;
 
 // Drop backslash escapes before ASCII punctuation.
@@ -273,7 +274,8 @@ export function extractLinkDetails(markdown: string): LinkDetail[] {
     while (cursor + 1 < headings.length && headings[cursor + 1].offset <= match.index) cursor++;
     const section = cursor >= 0 ? headings[cursor].text : undefined;
     const raw = (match[1] ?? '').slice(1, -1).replace(imageInText, (_m, alt: string) => alt);
-    const text = unescapeBackslashes(raw).replace(/\s+/g, ' ').trim().slice(0, LINK_TEXT_MAX_CHARS);
+    const text = unescapeBackslashes(raw).replace(/\s+/g, ' ').trim()
+      .slice(0, LINK_TEXT_MAX_CHARS).replace(/[\uD800-\uDBFF]$/, '');
     const existing = byUrl.get(dest);
     if (!existing || (!existing.text && text)) {
       byUrl.set(dest, { url: dest, text, ...(section !== undefined ? { section } : {}) });

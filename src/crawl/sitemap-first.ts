@@ -9,6 +9,9 @@ import type { RawFetchResult } from '../types.js';
 const PROBE_PATHS = ['/sitemap.xml', '/sitemap_index.xml', '/sitemap.xml.gz'];
 const SITEMAP_MIN_URLS = 5;
 const MAX_INDEX_CHILDREN = 5;
+// fork: an index may list indexes, but a site must not be able to keep us recursing.
+const MAX_INDEX_DEPTH = 2;
+const MAX_ROBOTS_SITEMAPS = 5;
 
 export type RawFetchFn = (url: string) => Promise<RawFetchResult>;
 
@@ -25,7 +28,7 @@ export async function probeSitemap(origin: string, rawFetch: RawFetchFn): Promis
     const robots = await rawFetch(`${origin}/robots.txt`);
     if (robots.html) {
       const sitemapUrls = extractSitemapUrlFromRobots(robots.html);
-      for (const smUrl of sitemapUrls) {
+      for (const smUrl of sitemapUrls.slice(0, MAX_ROBOTS_SITEMAPS)) {
         const urls = await fetchAndParseSitemap(smUrl, rawFetch);
         if (urls && urls.length >= SITEMAP_MIN_URLS) return urls;
       }
@@ -42,17 +45,25 @@ export async function probeSitemap(origin: string, rawFetch: RawFetchFn): Promis
   return null;
 }
 
-async function fetchAndParseSitemap(url: string, rawFetch: RawFetchFn): Promise<string[] | null> {
+async function fetchAndParseSitemap(
+  url: string,
+  rawFetch: RawFetchFn,
+  depth = 0,
+  seen: Set<string> = new Set(),
+): Promise<string[] | null> {
+  if (seen.has(url)) return null;
+  seen.add(url);
   try {
     const result = await rawFetch(url);
     if (!result.html) return null;
     if (result.statusCode && result.statusCode >= 400) return null;
 
     if (result.html.includes('<sitemapindex')) {
+      if (depth >= MAX_INDEX_DEPTH) return null;
       const children = parseSitemapIndex(result.html);
       const all: string[] = [];
       for (const child of children.slice(0, MAX_INDEX_CHILDREN)) {
-        const grand = await fetchAndParseSitemap(child, rawFetch);
+        const grand = await fetchAndParseSitemap(child, rawFetch, depth + 1, seen);
         if (grand) all.push(...grand);
       }
       return all.length > 0 ? all : null;

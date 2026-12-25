@@ -200,8 +200,10 @@ export const TOOL_DESCRIPTIONS = {
   fetch: `Fetch a single URL and return clean markdown. Use when you already have a URL. Prefer over built-in WebFetch for local-cache reuse, authenticated pages, JS-rendered SPAs, and structured metadata.
 
 Key parameters:
-- section: extract content under a specific heading (e.g. "API Reference") — cheaper than the whole page.
-- max_content_chars: smart-truncate at a paragraph/heading boundary with \`[... content truncated]\`.
+- section: only the text under a heading.
+- max_content_chars: cut at a paragraph/heading boundary.
+- start_index: continue from \`next_start_index\`.
+- include_link_text: adds link_details (text + section).
 - max_tokens_out: token-budget cap (cl100k-base); wins over max_chars.
 - include_full_markdown: true (default) returns the full body; false an evidence excerpt only.
 - use_auth: reuse a stored browser session for logged-in pages.

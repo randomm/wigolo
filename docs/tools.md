@@ -75,7 +75,7 @@ Fetch one URL as clean markdown. Smart tiered routing: plain HTTP first, escalat
 | `url` | string | Required. |
 | `render_js` | enum | `auto` (default), `always`, `never`. |
 | `section` / `section_index` | string / number | Return only the section under a heading. |
-| `start_index` | integer | Resume a long page: character offset into the markdown (or section) to start from. Applies before every budget. Non-negative integer, else `invalid_input`. |
+| `start_index` | integer | Resume a long page: offset into the markdown (or section) to start from, in UTF-16 units (JavaScript string length; an emoji counts as two). Applies before every budget. Non-negative integer, else `invalid_input`. |
 | `include_link_text` | boolean | Also return `link_details`: each link's text (first non-empty, capped at 200 characters) and nearest preceding heading. `links` is unchanged. Default `false`. |
 | `max_content_chars` | number | Smart truncation at a paragraph boundary with a marker (preferred over `max_chars` hard slice). |
 | `use_auth` | boolean | Use your stored browser session (see [configuration](./configuration.md#fetch-and-browser-engine)). |

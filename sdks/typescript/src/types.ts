@@ -33,8 +33,8 @@ export type TimeRange = 'day' | 'week' | 'month' | 'year';
 
 /** `diff` old-side reference: a URL, inline markdown, or a cached content hash. */
 export type DiffOld = { url: string } | { markdown: string } | { content_hash: string };
-/** `diff` new-side reference: a URL or inline markdown. */
-export type DiffNew = { url: string } | { markdown: string };
+/** `diff` new-side reference: a URL, inline markdown, or a cached content hash. */
+export type DiffNew = { url: string } | { markdown: string } | { content_hash: string };
 
 // ---- search ----
 

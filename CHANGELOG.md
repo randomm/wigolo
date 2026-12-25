@@ -21,6 +21,9 @@
 
 ### Fixed
 - **fork** Search-result link validation checks every address, including each redirect, against the private-network guard and uses the configured egress proxy.
+- **fork** `extract` with `execution_mode: "stealth"` now checks the address before it opens a browser. It could open `file://` URLs and private hosts. The stealth browser also refuses a page that redirected to one.
+- **fork** `crawl` checks every address a sitemap or link names, not only the seed, and stops at two levels of nested sitemap indexes. A sitemap index that listed itself made `strategy: "auto"` run forever.
+- **fork** A page full of unclosed `[![` no longer stalls link extraction for seconds.
 - **fork** On a redirect to another host or port, or from https to http, `fetch` drops every credential header. Before, only `Cookie` was dropped.
 - **fork** `diff <url>` in the shell compared the live page with itself once the fetch had replaced the cached copy, and cut long pages short. It now reads the cached copy first and compares whole pages.
 - **fork** The advertised tool schemas match what the server accepts: `crawl` lists `strategy: "auto"`, `extract` lists `execution_mode`, and the `cache` limit default reads 5. The SDKs gained `search.objective` and `research.force_refresh`.

@@ -57,6 +57,14 @@ describe('validateLinks', () => {
     await __resetEgressForTests();
   });
 
+  it('connects to the address it checked, not to a second lookup', async () => {
+    const fetchMock = vi.fn(async () => new Response(null, { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    await validateLinks([{ url: 'https://public.example/x' }]);
+    const init = (fetchMock.mock.calls[0] as unknown as [string, { dispatcher?: unknown }])[1];
+    expect(init.dispatcher).toBeDefined();
+  });
+
   function redirectResponse(location: string): Response {
     return new Response(null, { status: 302, headers: { location } });
   }

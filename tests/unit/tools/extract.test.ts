@@ -416,6 +416,19 @@ describe('handleExtract execution_mode:stealth', () => {
     expect((out.data as any[]).length).toBe(1);
     expect(out.error).toBeUndefined();
   });
+
+  // Stealth goes straight to a browser, which would open a local file or a LAN host as readily as a site.
+  it.each(['file:///etc/hostname', 'http://10.0.0.5/admin', 'http://169.254.169.254/latest/meta-data/'])(
+    'refuses %s before opening a browser',
+    async (url) => {
+      const r = await handleExtract(
+        { url, mode: 'metadata', execution_mode: 'stealth' } as any,
+        { fetch: vi.fn(), getDomainStats: vi.fn() } as any,
+      );
+      expect(r.ok).toBe(false);
+      expect(fetchWithPlaywright).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe('handleExtract mode=metadata with JSON-LD', () => {

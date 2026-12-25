@@ -1,7 +1,8 @@
 // fork: caller credentials must not survive origin or security-scope changes on redirects.
 
 export function isCredentialHeader(name: string): boolean {
-  return /token|secret|api-key|apikey|authorization|cookie/i.test(name);
+  // Broad on purpose: dropping a harmless header costs little, forwarding a secret does not.
+  return /auth|cookie|token|secret|session|passw|credential|signature|api[-_]?key|key$/i.test(name);
 }
 
 export function stripCredentialHeaders(

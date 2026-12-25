@@ -7,6 +7,7 @@ import { getConfig } from '../config.js'; // fork: egress-proxy-ssrf
 import { sanitizedChildEnv } from '../util/child-env.js'; // fork: egress-proxy-ssrf
 import { egressBrowserLaunchHardening, egressDelegationRequested, egressMode, egressMisconfiguredMessage, squidErrorRefusal } from './egress-proxy.js'; // fork: egress-proxy-ssrf
 import { playwrightProxyOption } from './proxy-credentials.js'; // fork: egress-proxy-ssrf
+import { guardFetchUrl, guardResolvedHost } from '../watch/ssrf.js';
 import { settlePage, POST_GOTO_CAP_MS } from './settle.js';
 import type { ContentCompleteness } from '../types.js';
 import { BrowserLaunchError, PLAYWRIGHT_NOT_INSTALLED } from './machine-failure.js';
@@ -98,6 +99,20 @@ export async function fetchWithPlaywright(url: string, opts: { timeoutMs?: numbe
   }
 }
 
+// fork: the browser resolves names and follows redirects by itself, so check the
+// address before navigating and again where the page ended up. In delegated mode
+// the proxy does the name check. Check-only: it does not close DNS rebinding.
+async function assertAllowedTarget(target: string, label: string): Promise<void> {
+  const allowPrivate = getConfig().fetchAllowPrivate;
+  const literal = guardFetchUrl(target, label, { allowPrivate });
+  if (!literal.ok) throw new Error(`${literal.reason}. ${literal.hint}`);
+  if (egressMode().kind === 'delegated') return;
+  const host = literal.url.hostname;
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes(':')) return;
+  const resolved = await guardResolvedHost(host, label, { allowPrivate });
+  if (!resolved.ok) throw new Error(`${resolved.reason}. ${resolved.hint}`);
+}
+
 async function fetchPage(url: string, opts: { timeoutMs?: number; signal?: AbortSignal }): Promise<{ html: string; text: string; completeness: ContentCompleteness }> {
   // Bail out immediately if the caller's budget is already exhausted.
   if (opts.signal?.aborted) throw opts.signal.reason;
@@ -113,6 +128,7 @@ async function fetchPage(url: string, opts: { timeoutMs?: number; signal?: Abort
   try {
     // The signal may have fired while the page was opening: its listener above came too late.
     if (opts.signal?.aborted) throw opts.signal.reason;
+    await Promise.race([assertAllowedTarget(url, 'target url'), abortRejection(opts.signal)]);
     const overall = opts.timeoutMs ?? 30000;
     // Race the navigation against the caller's abort signal.
     // abortRejection never settles when no signal is given (safe loser in race).
@@ -131,6 +147,8 @@ async function fetchPage(url: string, opts: { timeoutMs?: number; signal?: Abort
     if (opts.signal?.aborted) throw opts.signal.reason;
     const settle = await settlePage(page, { budgetMs: Math.min(overall, POST_GOTO_CAP_MS), signal: opts.signal, url });
     if (opts.signal?.aborted) throw opts.signal.reason;
+    const landed = page.url();
+    if (landed !== url) await assertAllowedTarget(landed, 'redirect target');
     const html = await page.content();
     const text = await page.evaluate(() => document.body?.innerText ?? '');
     return { html, text, completeness: settle.completeness };

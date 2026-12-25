@@ -141,4 +141,21 @@ describe('probeSitemap', () => {
     expect(result).not.toBeNull();
     expect(result!.length).toBe(6);
   });
+
+  it('stops at nested and self-referencing sitemap indexes', async () => {
+    let calls = 0;
+    const rawFetch = async (url: string) => {
+      calls++;
+      const children = Array.from({ length: 5 }, (_, i) => `<sitemap><loc>https://example.com/${calls}-${i}.xml</loc></sitemap>`);
+      return {
+        url, finalUrl: url, contentType: 'text/xml', statusCode: 200, method: 'http' as const, headers: {},
+        html: url.endsWith('robots.txt')
+          ? ''
+          : `<sitemapindex>${children.join('')}<sitemap><loc>${url}</loc></sitemap></sitemapindex>`,
+      };
+    };
+    expect(await probeSitemap('https://example.com', rawFetch as never)).toBeNull();
+    // robots.txt, two probe paths, and at most two index levels of five below each.
+    expect(calls).toBeLessThanOrEqual(1 + 2 * (1 + 5 + 25));
+  }, 5_000);
 });

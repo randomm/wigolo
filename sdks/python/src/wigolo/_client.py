@@ -642,7 +642,7 @@ class Client:
         """Diff two content sources.
 
         ``old`` is one of ``{url}`` | ``{markdown}`` | ``{content_hash}``;
-        ``new`` is ``{url}`` | ``{markdown}``. ``output``:
+        ``new`` takes the same three. ``output``:
         unified|hunks|summary. ``granularity``: line|word|section.
         """
         return self._call_tool(

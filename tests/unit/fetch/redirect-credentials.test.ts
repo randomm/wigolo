@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetConfig } from '../../../src/config.js';
 import { EGRESS_DELEGATION_ENV } from '../../../src/fetch/egress-proxy.js';
-import { httpFetch } from '../../../src/fetch/http-client.js';
+import { httpFetch, isCredentialHeader } from '../../../src/fetch/http-client.js';
 import { _resetTlsBackend, _setTlsBackendForTests, tlsFetch } from '../../../src/fetch/tls-tier.js';
 
 const originalEnv = process.env;
@@ -223,3 +223,17 @@ it('sends the caller credentials to the original host again on a TLS profile ret
   for (const hop of toStart) expect(hop.headers?.Authorization).toBe('Bearer credential');
   for (const hop of seen.filter((h) => h.url === other)) expect(hop.headers?.Authorization).toBeUndefined();
 });
+
+it.each([
+  'Authorization', 'Proxy-Authorization', 'Cookie', 'X-API-Key', 'x_api_key', 'X-Auth', 'X-Session-Id', 'X-Access-Key',
+  'Ocp-Apim-Subscription-Key', 'X-Password', 'Private-Token', 'X-Amz-Signature',
+])('treats %s as a credential header', (name) => {
+  expect(isCredentialHeader(name)).toBe(true);
+});
+
+it.each(['Accept', 'Accept-Language', 'User-Agent', 'Referer', 'If-None-Match', 'If-Modified-Since', 'Range'])(
+  'keeps %s across redirects',
+  (name) => {
+    expect(isCredentialHeader(name)).toBe(false);
+  },
+);

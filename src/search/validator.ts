@@ -1,12 +1,28 @@
 import { getConfig } from '../config.js';
+import type { Dispatcher } from 'undici';
 import { createLogger } from '../logger.js';
 import { guardFetchUrl, guardResolvedHost } from '../watch/ssrf.js';
+import { createPinnedAgent } from '../fetch/pinned-dispatcher.js';
 import { egressFetchInit, egressMode, proxyRefusal } from '../fetch/egress-proxy.js'; // fork: search links must use fetch-tier egress policy
 
 const log = createLogger('search');
 const MAX_REDIRECT_HOPS = 5;
 
 async function validateLink(url: string, timeoutMs: number, allowPrivate: boolean): Promise<boolean> {
+  const agents: Dispatcher[] = [];
+  try {
+    return await followLink(url, timeoutMs, allowPrivate, agents);
+  } finally {
+    for (const agent of agents) void agent.close().catch(() => {});
+  }
+}
+
+async function followLink(
+  url: string,
+  timeoutMs: number,
+  allowPrivate: boolean,
+  agents: Dispatcher[],
+): Promise<boolean> {
   const egress = egressMode();
   if (egress.kind === 'misconfigured') return false;
 
@@ -21,12 +37,16 @@ async function validateLink(url: string, timeoutMs: number, allowPrivate: boolea
 
     // Delegation leaves name resolution to the proxy; direct hops need the
     // same resolved-address check as the PDF probe before connecting.
+    let pinned: Dispatcher | undefined;
     if (egress.kind !== 'delegated') {
       const rhost = new URL(current).hostname;
       const isIpLiteral = /^\d{1,3}(\.\d{1,3}){3}$/.test(rhost) || rhost.includes(':');
       if (!isIpLiteral) {
         const resolved = await guardResolvedHost(rhost, 'target url', { allowPrivate });
-        if (!resolved.ok) return false;
+        if (!resolved.ok || !resolved.addresses?.length) return false;
+        // Connect to the checked address; a second lookup could answer differently.
+        pinned = createPinnedAgent(rhost, resolved.addresses);
+        agents.push(pinned);
       }
     }
 
@@ -34,7 +54,7 @@ async function validateLink(url: string, timeoutMs: number, allowPrivate: boolea
       method: 'HEAD',
       redirect: 'manual',
       signal,
-      ...egressFetchInit(egress),
+      ...(pinned ? { dispatcher: pinned } : egressFetchInit(egress)),
     } as RequestInit); // fork: delegated search validation must use the explicit proxy dispatcher
     if (egress.kind === 'delegated' && proxyRefusal(response, current)) {
       try { await response.arrayBuffer(); } catch { /* drain */ }
