@@ -74,6 +74,11 @@ const RRF_K = 60;
 // the token.
 const ERROR_TOKEN_MISS_DAMP = 0.15;
 
+/** Epoch ms by which the whole search must be done: the one total budget every stage shares. */
+export function searchTotalDeadline(start: number): number {
+  return start + getConfig().searchTotalTimeoutMs;
+}
+
 // Page-read settings for core search, shared by the keyword-order reads and
 // the objective reads (also the hybrid merge's).
 export function searchReadOptions(input: SearchInput, start: number): FetchContentContext {
@@ -89,7 +94,7 @@ export function searchReadOptions(input: SearchInput, start: number): FetchConte
     maxTotalChars: input.max_total_chars ?? DEFAULT_MAX_TOTAL_CHARS,
     fetchTimeoutMs: isDeep ? config.searchFetchTimeoutDeepMs : config.searchFetchTimeoutBalancedMs,
     stageBudgetMs: isDeep ? config.searchStageBudgetDeepMs : config.searchStageBudgetBalancedMs,
-    totalDeadline: start + config.searchTotalTimeoutMs,
+    totalDeadline: searchTotalDeadline(start),
     forceRefresh: input.force_refresh ?? false,
     narrowSetBudgetMs: config.searchNarrowSetBudgetMs || undefined,
     snippetFallback: true,
@@ -327,6 +332,7 @@ export class CoreSearchProvider implements SearchProvider {
     const readPages = readPlan.read && depth !== 'fast' && !isImagesCategory;
 
     const start = Date.now();
+    const totalDeadline = searchTotalDeadline(start);
 
     // Display query is the first input string (back-compat) so consumers can
     // still echo what was asked; arrays just join with " | " for clarity.
@@ -485,6 +491,8 @@ export class CoreSearchProvider implements SearchProvider {
             exactMatch: input.exact_match,
             engineFilter: input.search_engines,
             deadlineAt: engineDeadlineAt,
+            // fork: the browser lane is capped by what is left of the whole search.
+            totalDeadlineAt: totalDeadline,
             // A fast search is engines only: it never waits on a browser.
             skipLastResort: ctx.skipLastResort || depth === 'fast',
             offQueryRenewed,
@@ -857,7 +865,6 @@ export class CoreSearchProvider implements SearchProvider {
         // than the per-fetch critical path.
         // Bounded by the search deadline: a slow browser start must not hold
         // the search; pages it could not reach in time are marked not read.
-        const totalDeadline = start + config.searchTotalTimeoutMs;
         if (
           config.searchPrewarmBrowser &&
           typeof ctx.router.prewarmBrowser === 'function' &&

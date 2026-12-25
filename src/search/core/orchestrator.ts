@@ -243,6 +243,10 @@ export interface OrchestratorInput {
    * value to each call of one search. Defaults to now +
    * {@link SEARCH_ENGINE_DEADLINE_MS}. */
   deadlineAt?: number;
+  /** fork: epoch ms by which the whole search must be done, shared by every
+   * stage. Caps the last-resort browser lane (its 16 s wait is the most it gets).
+   * Absent, the lane keeps its full wait. */
+  totalDeadlineAt?: number;
   /** Engines whose answering session was discarded in this search. Pass the same
    * set to each call of one search so no engine renews twice in it. */
   offQueryRenewed?: Set<string>;
@@ -870,9 +874,15 @@ async function runBatch(input: OrchestratorInput, opts: RunV1SearchOptions): Pro
   const allDirectRefused = (priorDirect.length > 0 || allOutcomes.length > 0)
     && !priorDirect.some(healthyOutcome)
     && !allOutcomes.some(healthyOutcome);
+  // fork: the lane waits at most what is left of the whole search, and does not
+  // start when less than MIN_WAVE_MS is left (it is then not used, not failed).
+  const laneBudgetMs = () => input.totalDeadlineAt === undefined
+    ? LAST_RESORT_SOFT_DEADLINE_MS
+    : Math.min(LAST_RESORT_SOFT_DEADLINE_MS, input.totalDeadlineAt - Date.now());
   const usedLastResort = lastResortEntries.length > 0
     && allDirectRefused
-    && (!input.allowLastResort || await input.allowLastResort());
+    && (!input.allowLastResort || await input.allowLastResort())
+    && laneBudgetMs() >= MIN_WAVE_MS;
   let browserDomainsEmpty = false;
   if (usedLastResort) {
     log.info('no engine gave a usable set, running the last-resort lane', {
@@ -881,7 +891,7 @@ async function runBatch(input: OrchestratorInput, opts: RunV1SearchOptions): Pro
     });
     // Its own wait, not the call deadline: without the lane this search returns nothing.
     const rendered = await runEnginesParallel(lastResortEntries, primaryDispatchQuery, options, {
-      softDeadlineMs: LAST_RESORT_SOFT_DEADLINE_MS,
+      softDeadlineMs: laneBudgetMs(),
     });
     const lane = guardOffQuery(query, rendered.map(o => ({
       ...o,

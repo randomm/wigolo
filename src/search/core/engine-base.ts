@@ -341,6 +341,12 @@ export class EngineChallengeError extends Error {
   }
 }
 
+/** True when the error carries a finite, positive Retry-After wait (see engineHttpError). */
+function hasRetryAfter(err: unknown): boolean {
+  const raw = (err as { retryAfterMs?: unknown } | null)?.retryAfterMs;
+  return typeof raw === 'number' && Number.isFinite(raw) && raw > 0;
+}
+
 /** Read the ledger reason from an engine error. Pure + engine-agnostic: keyed on
  * the error text and type, never on an engine name. */
 export function classifyEngineFailure(err: unknown): EngineFailure {
@@ -510,7 +516,9 @@ export function wrapWithRetryAndBreaker(
           return results;
         } catch (err) {
           lastErr = err;
-          if (attempt >= retryAttempts || err instanceof EngineChallengeError || restRemainingMs(engine.name) > 0) break;
+          // fork: an engine's Retry-After is its own answer on when to come back; a
+          // retry sent before then would hit the limit it just named.
+          if (attempt >= retryAttempts || err instanceof EngineChallengeError || restRemainingMs(engine.name) > 0 || hasRetryAfter(err)) break;
         }
       }
 
