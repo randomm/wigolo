@@ -35,6 +35,15 @@ export const FETCH_TOOL_SCHEMA = {
       type: 'number',
       description: 'Index of the section match (default: 0)',
     },
+    start_index: {
+      type: 'integer',
+      minimum: 0,
+      description: 'Character offset to start from; resume with next_start_index. Applies before every budget.',
+    },
+    include_link_text: {
+      type: 'boolean',
+      description: 'Also return link_details: link text and nearest heading per link (default: false).',
+    },
     screenshot: {
       type: 'boolean',
       description: 'Capture a screenshot (default: false)',

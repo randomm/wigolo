@@ -1,15 +1,16 @@
 import { createHash } from 'node:crypto';
-import type { FetchInput, FetchOutput, CachedContent, StageResult } from '../types.js';
+import type { FetchInput, FetchOutput, CachedContent, StageResult, LinkDetail } from '../types.js';
 import { describeFetchError } from '../fetch/error-describe.js';
 import { detectBlockedPage } from '../fetch/blocked-page.js';
 import type { SmartRouter } from '../fetch/router.js';
 import { getExtractProvider } from '../providers/extract-provider.js';
 import { getCachedContent, cacheContent, isCacheUsable } from '../cache/store.js';
 import { getConfig } from '../config.js';
-import { extractLinksAndImages, extractSection } from '../extraction/markdown.js';
+import { extractLinksAndImages, extractLinkDetails, extractSection } from '../extraction/markdown.js';
 import { detectChange } from '../cache/change-detector.js';
 import { getEmbeddingService } from '../embedding/embed.js';
-import { truncateSmartly, applyOutputBudget } from '../search/truncate.js';
+import { truncateSmartlyKept, surrogateSafeEnd, TRUNC_MARKER } from '../search/truncate.js';
+import { tokenCutPoint, MARKER_TOKEN_BUDGET } from '../search/tokens.js';
 import { buildEvidenceFromMarkdown } from '../search/evidence.js';
 import { resolveMode } from '../util/mode.js';
 import { createLogger } from '../logger.js';
@@ -75,35 +76,127 @@ function capAuxFields(out: FetchOutput, maxContentChars?: number): void {
   const cap = maxContentChars <= 4000 ? AUX_FIELD_CAP_WHEN_TIGHT : AUX_FIELD_CAP_WHEN_CHARS_BOUNDED;
   if (out.links && out.links.length > cap) out.links = out.links.slice(0, cap);
   if (out.images && out.images.length > cap) out.images = out.images.slice(0, cap);
+  // fork: link_details follow links, so they take the same cap.
+  if (out.link_details && out.link_details.length > cap) out.link_details = out.link_details.slice(0, cap);
+}
+
+// fork: resumable content windows. A window is the slice of the source (the
+// full extracted markdown, or the matched section) that starts at start_index.
+// The presentation budgets clip it in order, and each reports how much source
+// text it kept, so next_start_index never depends on searching for the marker.
+interface ContentWindow {
+  /** Source characters, counted from the window start, that the text carries. */
+  kept: number;
+  /** Whether the returned text ends with the truncation marker. */
+  marker: boolean;
+}
+
+interface WindowedBody {
+  /** Source from start_index on. */
+  rest: string;
+  /** Length of the source before windowing. */
+  total: number;
+  start: number;
+  win: ContentWindow;
+  /** Full extracted markdown, hashed for content_hash when the row carries none. */
+  fullMarkdown: string;
+}
+
+function makeWindowedBody(source: string, fullMarkdown: string, input: FetchInput): WindowedBody {
+  const start = input.start_index ?? 0;
+  const rest = source.slice(start);
+  return { rest, total: source.length, start, win: clipChars(rest, input), fullMarkdown };
+}
+
+function windowText(body: WindowedBody): string {
+  return body.rest.slice(0, body.win.kept) + (body.win.marker ? TRUNC_MARKER : '');
+}
+
+// Stages 1 and 2: max_chars (a plain cut, no marker), then max_content_chars.
+function clipChars(rest: string, input: FetchInput): ContentWindow {
+  let kept = rest.length;
+  let marker = false;
+  if (input.max_chars !== undefined && kept > input.max_chars) {
+    kept = surrogateSafeEnd(rest, Math.max(0, input.max_chars));
+  }
+  if (input.max_content_chars !== undefined) {
+    const r = truncateSmartlyKept(rest.slice(0, kept), input.max_content_chars);
+    kept = r.kept;
+    marker = r.truncated;
+  }
+  return { kept, marker };
+}
+
+// Stage 3: max_tokens_out, applied last to the text stages 1 and 2 produced.
+function clipTokens(rest: string, win: ContentWindow, maxTokens: number): ContentWindow {
+  const src = rest.slice(0, win.kept);
+  const cut = tokenCutPoint(src, maxTokens);
+  if (cut !== null) return { kept: cut, marker: true };
+  if (!win.marker || tokenCutPoint(src + TRUNC_MARKER, maxTokens) === null) return win;
+  // The source fits on its own but not with the marker: reserve room for it.
+  return { kept: tokenCutPoint(src, maxTokens - MARKER_TOKEN_BUDGET) ?? win.kept, marker: true };
+}
+
+// A windowed call must make progress, or the agent loops on the same offset.
+// When no source text survived the budgets, take one code point instead.
+function ensureProgress(body: WindowedBody, windowed: boolean): void {
+  if (!windowed || body.win.kept > 0 || body.rest.length === 0) return;
+  const size = (body.rest.codePointAt(0) ?? 0) > 0xffff ? 2 : 1;
+  body.win = { kept: size, marker: size < body.rest.length };
+}
+
+function applyWindowFields(output: FetchOutput, input: FetchInput, body: WindowedBody): void {
+  const clipped = body.win.kept < body.rest.length;
+  if (input.start_index === undefined && !clipped) return;
+  output.total_chars = body.total;
+  if (clipped && body.win.kept > 0 && (input.include_full_markdown ?? true)) {
+    output.next_start_index = body.start + body.win.kept;
+  }
+  if (output.content_hash === undefined) {
+    output.content_hash = createHash('sha256').update(body.fullMarkdown).digest('hex');
+  }
+}
+
+// fork: link_details for the returned links, read from the markdown they describe.
+function linkDetailsFor(links: string[], markdown: string): LinkDetail[] {
+  const byUrl = new Map(extractLinkDetails(markdown).map((d) => [d.url, d] as const));
+  return links.map((url) => byUrl.get(url) ?? { url, text: '' });
 }
 
 async function attachEvidence(
   output: FetchOutput,
   input: FetchInput,
-  markdown: string,
+  body: WindowedBody,
 ): Promise<void> {
-  if (!markdown) return;
+  const windowed = input.start_index !== undefined;
+  ensureProgress(body, windowed);
+  const markdown = windowText(body);
   const includeFull = input.include_full_markdown ?? true;
-  const maxTokensOut = input.max_tokens_out ?? DEFAULT_MAX_TOKENS_OUT;
-  const evidence = await buildEvidenceFromMarkdown(
-    output.title || output.url,
-    output.title,
-    output.url,
-    markdown,
-    { maxTokensOut, maxItems: 1 },
-  );
-  if (evidence.length > 0) output.evidence = evidence;
+  if (markdown) {
+    const maxTokensOut = input.max_tokens_out ?? DEFAULT_MAX_TOKENS_OUT;
+    const evidence = await buildEvidenceFromMarkdown(
+      output.title || output.url,
+      output.title,
+      output.url,
+      markdown,
+      { maxTokensOut, maxItems: 1 },
+    );
+    if (evidence.length > 0) output.evidence = evidence;
+  }
   if (!includeFull) {
     output.markdown = '';
-  } else if (output.markdown) {
-    output.markdown = applyOutputBudget(output.markdown, {
-      maxTokensOut: input.max_tokens_out ?? DEFAULT_FETCH_BODY_TOKENS,
-      maxChars: input.max_chars,
-    });
+  } else if (markdown) {
+    body.win = clipTokens(body.rest, body.win, input.max_tokens_out ?? DEFAULT_FETCH_BODY_TOKENS);
+    ensureProgress(body, windowed);
+    output.markdown = windowText(body);
   }
+  applyWindowFields(output, input, body);
 }
 
-function formatCachedResponse(cached: CachedContent, input: FetchInput): FetchOutput {
+function formatCachedResponse(
+  cached: CachedContent,
+  input: FetchInput,
+): { out: FetchOutput; body: WindowedBody } {
   let markdown = cached.markdown;
   let sectionMatched: boolean | undefined;
   let links = JSON.parse(cached.links || '[]') as string[];
@@ -123,14 +216,6 @@ function formatCachedResponse(cached: CachedContent, input: FetchInput): FetchOu
     }
   }
 
-  if (input.max_chars && markdown.length > input.max_chars) {
-    markdown = markdown.slice(0, input.max_chars);
-  }
-
-  if (input.max_content_chars !== undefined) {
-    markdown = truncateSmartly(markdown, input.max_content_chars);
-  }
-
   // section_matched=false must NOT serve the full body —
   // returning the whole page when the caller explicitly asked for a section
   // is a classic "silent-failure" mode. Empty the body and leave
@@ -139,10 +224,12 @@ function formatCachedResponse(cached: CachedContent, input: FetchInput): FetchOu
     markdown = '';
   }
 
+  const linkDetails = input.include_link_text ? linkDetailsFor(links, markdown) : undefined;
+  const body = makeWindowedBody(markdown, cached.markdown, input);
   const out: FetchOutput = {
     url: cached.url,
     title: cached.title,
-    markdown,
+    markdown: windowText(body),
     metadata: {
       ...JSON.parse(cached.metadata || '{}'),
       ...(sectionMatched !== undefined ? { section_matched: sectionMatched } : {}),
@@ -163,11 +250,12 @@ function formatCachedResponse(cached: CachedContent, input: FetchInput): FetchOu
     // Carry the cached render-completeness label so a served shell row (e.g. in
     // cache-only mode, where no live refetch is possible) still warns the caller.
     ...(cached.contentCompleteness ? { content_completeness: cached.contentCompleteness } : {}),
+    ...(linkDetails ? { link_details: linkDetails } : {}),
   };
   const blocked = detectBlockedPage(cached.httpStatus ?? 200, cached.rawHtml);
   if (blocked) out.blocked = blocked;
   capAuxFields(out, input.max_content_chars);
-  return out;
+  return { out, body };
 }
 
 export async function handleFetch(
@@ -180,6 +268,16 @@ export async function handleFetch(
     out.response_time_ms = Date.now() - _fetchStart;
     return out;
   };
+
+  // fork: start_index is a character offset; anything but a non-negative integer is refused.
+  if (input.start_index !== undefined && (!Number.isSafeInteger(input.start_index) || input.start_index < 0)) {
+    return {
+      ok: false,
+      error: 'invalid_input',
+      error_reason: 'start_index must be a non-negative integer',
+      stage: 'fetch',
+    };
+  }
 
   // Pre-validate the URL so an invalid-port error reads as
   // "invalid port" rather than the downstream "URL not in cache" / generic
@@ -233,10 +331,9 @@ export async function handleFetch(
         const shellStale = shellCached && mode !== 'cache';
         if (usable && !shellStale) {
           log.info('Serving from cache', { url: input.url, stale, shellCached });
-          const out = formatCachedResponse(cached, input);
+          const { out, body } = formatCachedResponse(cached, input);
           if (stale) out.stale = true;
-          const fullMarkdown = out.markdown;
-          await attachEvidence(out, input, fullMarkdown);
+          await attachEvidence(out, input, body);
           return { ok: true, data: stampTime(out) };
         }
         if (shellStale) {
@@ -360,16 +457,16 @@ export async function handleFetch(
     }
 
     let freshSectionMatched: boolean | undefined;
-    let finalMarkdown = extraction.markdown;
+    let sourceMarkdown = extraction.markdown;
     let responseLinks = extraction.links;
     let responseImages = extraction.images;
 
     if (input.section) {
       const section = extractSection(extraction.markdown, input.section, input.section_index);
       freshSectionMatched = section.matched;
-      finalMarkdown = section.matched ? section.content : '';
+      sourceMarkdown = section.matched ? section.content : '';
       if (section.matched) {
-        const sectionAssets = extractLinksAndImages(finalMarkdown);
+        const sectionAssets = extractLinksAndImages(sourceMarkdown);
         responseLinks = sectionAssets.links;
         responseImages = sectionAssets.images;
       } else {
@@ -378,23 +475,21 @@ export async function handleFetch(
       }
     }
 
-    if (input.max_chars !== undefined && finalMarkdown.length > input.max_chars) {
-      finalMarkdown = finalMarkdown.slice(0, input.max_chars);
-    }
-    if (input.max_content_chars !== undefined) {
-      finalMarkdown = truncateSmartly(finalMarkdown, input.max_content_chars);
-    }
+    // fork: windows are cut from the full markdown (or the section) before any budget.
+    const body = makeWindowedBody(sourceMarkdown, extraction.markdown, input);
 
     const out: FetchOutput = {
       url: raw.finalUrl,
       title: extraction.title,
-      markdown: finalMarkdown,
+      markdown: windowText(body),
       metadata: {
         ...extraction.metadata,
         ...(freshSectionMatched !== undefined ? { section_matched: freshSectionMatched } : {}),
       },
       links: responseLinks,
       images: responseImages,
+      // fork: opt-in link text and nearest heading, from the markdown the links describe.
+      ...(input.include_link_text ? { link_details: linkDetailsFor(responseLinks, sourceMarkdown) } : {}),
       screenshot: raw.screenshot,
       cached: false,
       action_results: raw.actionResults,
@@ -448,7 +543,7 @@ export async function handleFetch(
     if (blocked) out.blocked = blocked;
 
     capAuxFields(out, input.max_content_chars);
-    await attachEvidence(out, input, finalMarkdown);
+    await attachEvidence(out, input, body);
     return { ok: true, data: stampTime(out) };
   } catch (err) {
     log.error('Fetch failed', { url: input.url, error: String(err) });

@@ -104,6 +104,8 @@ export interface FetchRequest {
   citation_format?: CitationFormat;
   actions?: unknown[];
   mode?: string;
+  start_index?: number;
+  include_link_text?: boolean;
 }
 
 export type FetchResponse = WithExtras<{
@@ -120,6 +122,9 @@ export type FetchResponse = WithExtras<{
   evidence?: unknown[];
   response_time_ms?: number;
   error?: string;
+  total_chars?: number;
+  next_start_index?: number;
+  link_details?: unknown[];
 }>;
 
 // ---- crawl ----
