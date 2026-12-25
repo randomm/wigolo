@@ -112,6 +112,8 @@ export async function runResearchPipeline(
           maxResults: perEngineMaxResults,
           includeDomains: input.include_domains,
           excludeDomains: input.exclude_domains,
+          // fork: a paced request still waiting for its slot is not sent once the branch budget ended.
+          signal,
         };
 
         await Promise.allSettled(
@@ -449,11 +451,17 @@ async function fetchSources(
         }
       }
 
+      // fork: the timer aborts the fetch too, so a render that timed out stops
+      // instead of running on in the browser pool.
+      const fetchAbort = new AbortController();
       let timer: ReturnType<typeof setTimeout> | undefined;
       const raw = await Promise.race([
-        router.fetch(result.url, { renderJs: 'auto' }),
+        router.fetch(result.url, { renderJs: 'auto', signal: fetchAbort.signal }),
         new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(new Error('fetch timeout')), 15000);
+          timer = setTimeout(() => {
+            reject(new Error('fetch timeout'));
+            fetchAbort.abort();
+          }, 15000);
         }),
       ]).finally(() => clearTimeout(timer));
 
