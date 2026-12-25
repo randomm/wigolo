@@ -20,7 +20,7 @@ const log = createLogger('cache');
 // cache.query default limit. The cache table can hold thousands of rows;
 // without a tight default the response easily blows token budgets. Callers who
 // genuinely need more results still get them by passing `limit` explicitly.
-const DEFAULT_CACHE_QUERY_LIMIT = 5;
+export const DEFAULT_CACHE_QUERY_LIMIT = 5;
 const DEFAULT_HYBRID_LIMIT = 5;
 const HYBRID_CANDIDATE_FLOOR = 50;
 const HYBRID_CANDIDATE_FACTOR = 5;

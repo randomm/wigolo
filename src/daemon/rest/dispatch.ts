@@ -209,8 +209,8 @@ async function dispatchAgent(input: AgentInput, ctx: DispatchContext): Promise<D
   return { status: 200, body: r.data };
 }
 
-async function dispatchDiff(input: DiffInput, _ctx: DispatchContext): Promise<DispatchResult> {
-  const r = await handleDiff(input);
+async function dispatchDiff(input: DiffInput, ctx: DispatchContext): Promise<DispatchResult> {
+  const r = await handleDiff(input, ctx.subsystems.router);
   if (!r.ok) return stageFailure(r);
   return { status: 200, body: r.data };
 }
