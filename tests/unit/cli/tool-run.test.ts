@@ -287,7 +287,8 @@ describe('runTool', () => {
       process.env.WIGOLO_SEARXNG_URL = 'http://127.0.0.1:8888';
       const engines = await searchEngines();
       expect(engines[0]).toBeInstanceOf(SearxngClient);
-      expect(engines.map((e) => e.name)).toEqual(['searxng', 'duckduckgo', 'bing']);
+      // Built-ins now come from the shared pool in roster order (Bing, then DuckDuckGo), as on the server.
+      expect(engines.map((e) => e.name)).toEqual(['searxng', 'bing', 'duckduckgo']);
       expect(resolveSearchBackend).not.toHaveBeenCalled();
       expect(getBootstrapState).not.toHaveBeenCalled();
     });

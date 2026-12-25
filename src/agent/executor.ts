@@ -5,14 +5,19 @@ import { cacheContent } from '../cache/store.js';
 import { rerankResults } from '../search/rerank.js';
 import { rankAgentSearchResults } from './rank.js';
 import { getConfig } from '../config.js';
+import { lookupEnrichmentCache } from '../search/enrich-cache.js';
+import { hasTemporalIntent } from '../search/core/recency-boost.js';
+import { guardFetchUrl } from '../watch/ssrf.js';
 import type { AgentPlan } from './planner.js';
-import type { AgentSource, AgentStep, SearchEngine, RawSearchResult } from '../types.js';
+import type { AgentSource, AgentStep, SearchEngine, RawSearchResult, RawFetchResult } from '../types.js';
 import type { SmartRouter } from '../fetch/router.js';
 
 const log = createLogger('agent');
 
 const FETCH_TIMEOUT_MS = 15000;
 const DEFAULT_RELEVANCE_THRESHOLD = 0.1;
+// Same body cap the fresh path extracts to; a served body is cut to it too.
+const PAGE_CHAR_CAP = 30000;
 
 export interface AgentSourceLike {
   url: string;
@@ -129,6 +134,13 @@ export interface ExecutionResult {
 
 type AgentStepCallback = (step: AgentStep) => void | Promise<void>;
 
+export interface AgentFetchOptions {
+  /** Skip the enrichment cache read and fetch every page live. */
+  forceRefresh?: boolean;
+  /** A JSON schema was requested: a cached row without raw HTML is not enough. */
+  schemaRequested?: boolean;
+}
+
 export async function executeAgentPlan(
   plan: AgentPlan,
   engines: SearchEngine[],
@@ -136,6 +148,7 @@ export async function executeAgentPlan(
   budget: ExecutionBudget,
   prompt = '',
   onStep?: AgentStepCallback,
+  fetchOptions: AgentFetchOptions = {},
 ): Promise<ExecutionResult> {
   const steps: AgentStep[] = [];
   const allUrls = new Set<string>();
@@ -172,7 +185,12 @@ export async function executeAgentPlan(
     // Phase 3: Fetch pages within budget
     const urlsToFetch = [...allUrls].slice(0, budget.maxPages);
     const fetchStart = Date.now();
-    const sources = await fetchPages(urlsToFetch, router, budget);
+    // Same temporal tier research uses: temporal intent in the prompt or any planned search.
+    const sources = await fetchPages(urlsToFetch, router, budget, {
+      temporal: hasTemporalIntent(prompt) || plan.searches.some((q) => hasTemporalIntent(q)),
+      forceRefresh: fetchOptions.forceRefresh ?? false,
+      schemaRequested: fetchOptions.schemaRequested ?? false,
+    });
 
     const fetchStep: AgentStep = {
       action: 'fetch',
@@ -247,7 +265,8 @@ async function executeSearches(
       if (Date.now() >= deadlineMs) return;
 
       try {
-        const results = await engine.search(query, { maxResults: 10 });
+        // fork: deadlineAt makes a paced search past the budget get skipped rather than delayed beyond it.
+        const results = await engine.search(query, { maxResults: 10, deadlineAt: deadlineMs });
         for (const r of results) {
           allRaw.push(r);
         }
@@ -278,12 +297,59 @@ async function executeSearches(
   }));
 }
 
+interface FetchPagesOptions {
+  temporal: boolean;
+  forceRefresh: boolean;
+  schemaRequested: boolean;
+}
+
+// fork: the timer aborts the request, so a timed-out fetch stops rather than
+// running on behind Promise.race; a late rejection has no listener to fall to.
+async function fetchWithTimeout(
+  router: SmartRouter,
+  url: string,
+  timeoutMs: number,
+): Promise<RawFetchResult> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const timedOut = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        // Reject before aborting: the abort rejects the fetch synchronously, and
+        // the race must settle on the timeout, not on the abort.
+        reject(new Error('fetch timeout'));
+        controller.abort();
+      }, timeoutMs);
+    });
+    const fetched = router.fetch(url, { renderJs: 'auto', signal: controller.signal });
+    // The timer may win the race; the aborted fetch then rejects with no awaiter.
+    fetched.catch(() => {});
+    return await Promise.race([fetched, timedOut]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function fetchPages(
   urls: string[],
   router: SmartRouter,
   budget: ExecutionBudget,
+  opts: FetchPagesOptions,
 ): Promise<AgentSource[]> {
   const fetchPromises = urls.map(async (url): Promise<AgentSource> => {
+    // fork: the router does not check the literal URL, so the SSRF guard runs
+    // here, before any cache read or network request.
+    const ssrf = guardFetchUrl(url, 'url', { allowPrivate: getConfig().fetchAllowPrivate });
+    if (!ssrf.ok) {
+      return {
+        url,
+        title: '',
+        markdown_content: '',
+        fetched: false,
+        fetch_error: ssrf.reason,
+      };
+    }
+
     if (Date.now() >= budget.deadlineMs) {
       return {
         url,
@@ -294,26 +360,45 @@ async function fetchPages(
       };
     }
 
+    // fork: enrichment cache read, as research does. A row without raw HTML is
+    // not served when a schema needs it; that page is fetched live instead.
+    if (!opts.forceRefresh) {
+      const hit = lookupEnrichmentCache(url, { temporal: opts.temporal });
+      if (hit && (!opts.schemaRequested || hit.rawHtml)) {
+        return {
+          url,
+          title: hit.title ?? '',
+          // Cut exactly as the extractor does (extraction/pipeline.ts), no marker.
+          markdown_content: hit.markdown.slice(0, PAGE_CHAR_CAP),
+          ...(hit.rawHtml ? { rawHtml: hit.rawHtml } : {}),
+          fetched: true,
+          content_cached: true,
+          content_cached_at: hit.cachedAt,
+          ...(hit.stale ? { content_stale: true } : {}),
+        };
+      }
+    }
+
     try {
-      let timer: ReturnType<typeof setTimeout> | undefined;
       const timeRemaining = budget.deadlineMs - Date.now();
       const fetchTimeout = Math.min(FETCH_TIMEOUT_MS, Math.max(timeRemaining, 1000));
 
-      const raw = await Promise.race([
-        router.fetch(url, { renderJs: 'auto' }),
-        new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(new Error('fetch timeout')), fetchTimeout);
-        }),
-      ]).finally(() => clearTimeout(timer));
+      const raw = await fetchWithTimeout(router, url, fetchTimeout);
 
       const extractor = await getExtractProvider();
       const extraction = await extractor.extract(raw.html, raw.finalUrl, {
-        maxChars: 30000,
+        maxChars: PAGE_CHAR_CAP,
         contentType: raw.contentType,
       });
 
       try {
-        cacheContent(raw, extraction);
+        // fork: a body clipped at the cap is cached as truncated, so a later
+        // enrichment read never serves it as a complete page.
+        cacheContent(
+          raw,
+          extraction,
+          extraction.markdown.length >= PAGE_CHAR_CAP ? { enrichTruncated: true } : undefined,
+        );
       } catch (err) {
         log.debug('failed to cache agent source', { url, error: String(err) });
       }

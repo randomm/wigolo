@@ -932,6 +932,9 @@ export interface AgentInput {
   max_tokens_out?: number;
   include_full_markdown?: boolean;
   citation_format?: CitationFormat;
+  /** Skip the enrichment cache read for source gathering (live fetch every
+   *  page). Mirrors research force_refresh. */
+  force_refresh?: boolean;
 }
 
 export interface AgentSource {
@@ -947,6 +950,11 @@ export interface AgentSource {
    * schemas. Optional — sources without it fall back to the markdown body.
    */
   rawHtml?: string;
+  /** Cache-serve provenance, set when the body came from `url_cache` (same
+   *  semantics as ResearchSource). */
+  content_cached?: boolean;
+  content_cached_at?: string;
+  content_stale?: boolean;
 }
 
 export interface AgentStep {

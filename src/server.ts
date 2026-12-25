@@ -34,8 +34,6 @@ import { handleWatch } from './tools/watch.js';
 import { scheduleOverdueCheck } from './watch/scheduler.js';
 import type { SamplingCapableServer } from './search/sampling.js';
 import { SearxngClient } from './search/searxng.js';
-import { DuckDuckGoEngine } from './search/engines/duckduckgo.js';
-import { BingEngine } from './search/engines/bing.js';
 import { resolveSearchBackend, getBootstrapState } from './searxng/bootstrap.js';
 import { searxngConfigured, searxngBackendAvailable } from './searxng/enabled.js';
 import { SearxngProcess } from './searxng/process.js';
@@ -64,10 +62,9 @@ import {
   DIFF_TOOL_SCHEMA,
   WATCH_TOOL_SCHEMA,
 } from './server/tool-schemas.js';
-import { loadPlugins } from './plugins/loader.js';
 import { PluginRegistry } from './plugins/registry.js';
-import { setPluginSearchEngines } from './search/core/plugin-engines.js';
-import { registerExtractor } from './extraction/pipeline.js';
+import { buildDirectEnginePool } from './search/engine-pool.js';
+import { loadPluginsIntoRuntime } from './plugins/runtime.js';
 import { createDrainShutdown } from './util/native-exit.js';
 import { isShuttingDown, trackInFlight } from './util/shutdown.js';
 import type { FetchInput, SearchInput, SearchEngine, CrawlInput, CacheInput, ExtractInput, FindSimilarInput, ResearchInput, AgentInput, ProgressCallback, WatchJobInput } from './types.js';
@@ -132,40 +129,18 @@ export async function initSubsystems(): Promise<Subsystems> {
 
   const backendStatus = new BackendStatus();
 
-  const searchEngines: SearchEngine[] = [
-    new BingEngine(),
-    new DuckDuckGoEngine(),
-  ];
-  // Load plugins from ~/.wigolo/plugins/
+  // Load plugins from ~/.wigolo/plugins/ before the pool is built: plugin engines
+  // join the pool through setPluginSearchEngines.
   const pluginRegistry = new PluginRegistry();
-  try {
-    const pluginResult = await loadPlugins();
-    for (const ext of pluginResult.extractors) {
-      pluginRegistry.registerExtractor(ext, ext.name);
-      registerExtractor(ext);
-    }
-    for (const eng of pluginResult.searchEngines) {
-      pluginRegistry.registerSearchEngine(eng, eng.name);
-      searchEngines.push(eng);
-    }
-    setPluginSearchEngines(pluginResult.searchEngines);
-    if (pluginResult.errors.length > 0) {
-      log.warn('some plugins failed to load', {
-        errors: pluginResult.errors.map(e => `${e.pluginName}: ${e.message}`),
-      });
-    }
-    if (pluginResult.loaded.length > 0) {
-      log.info('plugins loaded', {
-        count: pluginResult.loaded.length,
-        names: pluginResult.loaded.map(p => p.name),
-      });
-    }
-  } catch (err) {
-    log.error('plugin loading failed', { error: String(err) });
-  }
+  await loadPluginsIntoRuntime(pluginRegistry);
+
+  // fork: the direct pool (retry, pacing, breaker and plugins applied). Built
+  // after plugin loading so plugin engines are in it; built fresh, so the
+  // searxng splice below mutates this array and never the module's roster.
+  const searchEngines: SearchEngine[] = buildDirectEnginePool('server');
 
   // Honor WIGOLO_DISABLE_ENGINES on the hybrid path too (fork issue #26):
-  // the roster above is a bare SearchEngine[], and filterDisabledEngines
+  // the pool above is a bare SearchEngine[], and filterDisabledEngines
   // only ever guarded the core-vertical {engine:{name}} rosters. Splice in
   // place — searxng bootstrapping below mutates THIS array reference.
   // Note: the SearxngClient unshifts below deliberately outrank this filter.

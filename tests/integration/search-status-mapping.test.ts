@@ -195,6 +195,8 @@ describe('legacy result lists', () => {
     const { BingEngine } = await import('../../src/search/engines/bing.js');
     const { runTool } = await import('../../src/cli/tool-run.js');
     const search = vi.spyOn(BingEngine.prototype, 'search');
+    // The direct pool is built from the general roster, which this file stubs.
+    state.general = [{ engine: new BingEngine(), weight: 1, quality: 'medium' }];
     async function outcome(rows: RawSearchResult[]) {
       search.mockClear().mockResolvedValue(rows);
       const mcp = await viaMcp({

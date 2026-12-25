@@ -3,9 +3,10 @@ import { mkdirSync } from 'node:fs';
 import { SmartRouter, type HttpClient } from '../fetch/router.js';
 import { BrowserPool } from '../fetch/browser-pool.js';
 import { httpFetch } from '../fetch/http-client.js';
-import { DuckDuckGoEngine } from '../search/engines/duckduckgo.js';
-import { BingEngine } from '../search/engines/bing.js';
+import { buildDirectEnginePool } from '../search/engine-pool.js';
 import { SearxngClient } from '../search/searxng.js';
+import { loadPluginsIntoRuntime } from '../plugins/runtime.js';
+import { PluginRegistry } from '../plugins/registry.js';
 import { searxngConfigured } from '../searxng/enabled.js';
 import { initDatabase, closeDatabase } from '../cache/db.js';
 import { BackendStatus } from '../server/backend-status.js';
@@ -201,12 +202,16 @@ export async function runTool(command: string, rawArgs: string[]): Promise<numbe
   mkdirSync(config.dataDir, { recursive: true });
   initDatabase(join(config.dataDir, 'wigolo.db'));
 
+  // Plugins join the same direct pool the server uses, before the pool is built.
+  await loadPluginsIntoRuntime(new PluginRegistry());
+
   const httpClient: HttpClient = { fetch: (url, options) => httpFetch(url, options) };
   const browserPool = new BrowserPool();
   const router = new SmartRouter(httpClient, browserPool);
   const backendStatus = new BackendStatus();
-  // Operator opt-out applies to the CLI pool too (fork issue #26).
-  const engines: SearchEngine[] = filterDisabledEngineList([new DuckDuckGoEngine(), new BingEngine()], 'cli');
+  // Shared direct pool (retry, pacing, breaker, plugins); the operator opt-out
+  // applies to it (fork issue #26).
+  const engines: SearchEngine[] = filterDisabledEngineList(buildDirectEnginePool('cli'), 'cli');
   if (config.searxngUrl) {
     engines.unshift(new SearxngClient(config.searxngUrl));
     backendStatus.markHealthy();

@@ -30,6 +30,7 @@ MANIFEST: dict[str, ToolSpec] = {
         "required": ["query"],
         "params": [
             "query",
+            "objective",
             "max_results",
             "read",
             "max_fetches",
@@ -232,6 +233,7 @@ MANIFEST: dict[str, ToolSpec] = {
             "max_tokens_out",
             "include_full_markdown",
             "citation_format",
+            "force_refresh",
         ],
         "responseKeys": [
             "report",
@@ -257,6 +259,7 @@ MANIFEST: dict[str, ToolSpec] = {
             "max_pages",
             "max_time_ms",
             "stream",
+            "force_refresh",
             "max_tokens_out",
             "include_full_markdown",
             "citation_format",
