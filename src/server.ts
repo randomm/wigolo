@@ -473,7 +473,7 @@ export function createMcpServer(subsystems: Subsystems): Server {
           readOnlyHint: true,
           destructiveHint: false,
           idempotentHint: true,
-          openWorldHint: false,
+          openWorldHint: true,
         },
       },
       {
@@ -656,13 +656,12 @@ export function createMcpServer(subsystems: Subsystems): Server {
       };
     }
 
-    // `diff` compares cached/inline content and needs no router; `watch`
-    // takes the router because it fetches and diffs on each check.
+    // `diff` reads old.url from cache and may fetch its new side live.
     if (name === 'diff') {
       const input = (args ?? {}) as Record<string, unknown>;
-      const r = await handleDiff(input);
+      const r = await handleDiff(input, router);
       return {
-        content: [{ type: 'text', text: JSON.stringify(r.ok ? r.data : { error: r.error, error_reason: r.error_reason, stage: r.stage }, null, 2) }],
+        content: [{ type: 'text', text: JSON.stringify(r.ok ? r.data : { error: r.error, error_reason: r.error_reason, stage: r.stage, ...(r.hint ? { hint: r.hint } : {}) }, null, 2) }],
         isError: !r.ok,
       };
     }

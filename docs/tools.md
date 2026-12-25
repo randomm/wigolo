@@ -91,12 +91,12 @@ Response: `markdown`, `title`, page metadata, cache status, and content-change i
 
 ## crawl
 
-Multi-page crawl into the local cache: BFS/DFS link-following, sitemap-driven, or `map` for URL discovery without content. Respects robots.txt by default, rate-limits per domain, dedupes anchor fragments, and revalidates with ETags. Crawled pages power later `cache` and `find_similar` calls.
+Multi-page crawl into the local cache: BFS/DFS link-following, sitemap-driven, `auto` (sitemap first, BFS fallback), or `map` for URL discovery without content. Respects robots.txt by default, rate-limits per domain, dedupes anchor fragments, and revalidates with ETags. Crawled pages power later `cache` and `find_similar` calls.
 
 | Param | Type | Notes |
 | --- | --- | --- |
 | `url` | string | Seed URL. Required. |
-| `strategy` | enum | `bfs` (default behavior), `dfs`, `sitemap`, `map` (URLs only — fast). |
+| `strategy` | enum | `bfs` (default behavior), `dfs`, `sitemap`, `map` (URLs only — fast), `auto` (sitemap when available, otherwise BFS). |
 | `max_depth` | number | Default 2. |
 | `max_pages` | number | Default 20. |
 | `include_patterns` / `exclude_patterns` | string[] | URL regex allow/deny. |
@@ -123,7 +123,7 @@ Query the persistent local knowledge cache — every page wigolo has already see
 | `stats` | boolean | Totals: URL count, size, date range. |
 | `clear` | boolean | Delete matching entries (requires at least one filter). |
 | `check_changes` | boolean | Re-fetch matching URLs and report changed/unchanged with diff summaries. |
-| `limit` | number | Default 20. |
+| `limit` | number | Default 5. |
 
 ```json
 { "query": "connection pool exhaustion", "mode": "hybrid", "limit": 10 }
@@ -142,7 +142,7 @@ Structured data out of any page (or raw HTML you pass in) — no LLM required fo
 | `selector` | CSS-selector extraction (`css_selector` required; `multiple` for all matches). |
 | `brand` | Logo, favicon, colors, fonts, social links — with provenance; favicons never promoted to `logo_url`. |
 
-Also: `named_schema` (`Article`, `Recipe`, `Product`, `CodeSnippet`, `Paper`, `EventListing`) for strict heuristic-only extraction into a known shape, and `html` to extract from markup you already have.
+Also: `named_schema` (`Article`, `Recipe`, `Product`, `CodeSnippet`, `Paper`, `EventListing`) for strict heuristic-only extraction into a known shape, and `html` to extract from markup you already have. Set `execution_mode: "stealth"` with a URL to force full browser rendering and bypass the cache and standard router.
 
 ```json
 { "url": "https://www.postgresql.org/support/versioning/", "mode": "tables" }
@@ -211,12 +211,16 @@ Response: `result` (structured data in schema mode, synthesized text otherwise),
 
 ## diff
 
-Compare two versions of content: a live URL against its cached copy (populate the cache with `fetch`/`crawl` first), two URLs, two markdown blobs, or a cached `content_hash` against anything.
+Compare two versions of content using inline markdown, cached URLs, or cached `content_hash` values. Both sides accept `url`, `markdown`, and `content_hash`; precedence is `markdown`, then `content_hash`, then `url`. A hash is the SHA-256 of the full extracted markdown returned by `fetch`.
+
+`old.url` always reads the cache and never fetches. When a router is available, an omitted `new` or a `new.url` equal to `old.url` fetches the new side live **after** reading the old cached body. A different `new.url` uses its cached copy when present and fetches live only on a miss; without a router, a miss remains `cache_miss`.
+
+The cache retains only the latest copy of each page. An unknown hash therefore returns `cache_miss`: a hash of an older version cannot be found. Malformed hashes return `invalid_input`.
 
 | Param | Type | Notes |
 | --- | --- | --- |
-| `old` | object | One of `{ url, markdown, content_hash }`. |
-| `new` | object | One of `{ url, markdown }`. |
+| `old` | object | Left side: `url`, `markdown`, and/or `content_hash`, with the precedence above. |
+| `new` | object | Right side: `url`, `markdown`, and/or `content_hash`; URL resolution follows the live-fetch rules above. |
 | `output` | enum | `unified` (git-style patch, default), `hunks` (structured per-section), `summary` (counts only: `added_lines`, `removed_lines`, `modified_lines`, `total_changed_chars`). |
 | `granularity` | enum | `line` (default), `word` (token-level — tighter for intra-line edits), `section` (walks H1/H2/H3 boundaries). |
 

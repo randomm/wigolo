@@ -1,9 +1,11 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { initDatabase, closeDatabase } from '../../../src/cache/db.js';
+import { createHash } from 'node:crypto';
+import { initDatabase, closeDatabase, getDatabase } from '../../../src/cache/db.js';
 import {
   normalizeUrl,
   cacheContent,
   getCachedContent,
+  getCachedContentByHash,
   isExpired,
   isCacheUsable,
   searchCache,
@@ -160,12 +162,31 @@ describe('cacheContent + getCachedContent', () => {
     expect(parsed).toContain('https://example.com/img.png');
   });
 
-  it('stores content_hash as SHA-256 hex string', () => {
+  it('stores and resolves the full-markdown SHA-256 content_hash returned by fetch', () => {
     const url = 'https://example.com/hash';
-    cacheContent(makeRaw(url), makeExtraction());
+    const extraction = makeExtraction();
+    cacheContent(makeRaw(url), extraction);
     const result = getCachedContent(url);
+    const fetchHash = createHash('sha256').update(extraction.markdown).digest('hex');
     expect(result).not.toBeNull();
     expect(result!.contentHash).toMatch(/^[a-f0-9]{64}$/);
+    expect(result!.contentHash).toBe(fetchHash);
+    expect(getCachedContentByHash(fetchHash)?.markdown).toBe(extraction.markdown);
+  });
+
+  it('returns the newest row when several cache rows share a content_hash', () => {
+    const olderUrl = 'https://example.com/older';
+    const newerUrl = 'https://example.com/newer';
+    const extraction = makeExtraction({ markdown: 'shared body' });
+    cacheContent(makeRaw(olderUrl), extraction);
+    cacheContent(makeRaw(newerUrl), extraction);
+    const db = getDatabase();
+    db.prepare('UPDATE url_cache SET fetched_at = ? WHERE url = ?').run('2000-01-01 00:00:00', olderUrl);
+    db.prepare('UPDATE url_cache SET fetched_at = ? WHERE url = ?').run('2999-01-01 00:00:00', newerUrl);
+    const hash = createHash('sha256').update(extraction.markdown).digest('hex');
+
+    expect(getCachedContentByHash(hash)?.url).toBe(newerUrl);
+    expect(getCachedContentByHash('f'.repeat(64))).toBeNull();
   });
 
   it('stores fetchMethod from RawFetchResult', () => {

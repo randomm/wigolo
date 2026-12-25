@@ -2,12 +2,10 @@ import type {
   DiffOutput,
   DiffOutputShape,
   DiffGranularity,
-  FetchInput,
 } from '../../types.js';
 import type { ParsedArgs } from '../parser.js';
 import type { ReplDeps } from './types.js';
 import { handleDiff, type DiffInput } from '../../tools/diff.js';
-import { handleFetch } from '../../tools/fetch.js';
 import { coerceFlags } from '../../cli/flag-bridge.js';
 import { createLogger } from '../../logger.js';
 
@@ -25,10 +23,9 @@ function errEnvelope(reason: string): DiffExecOutput {
 
 /**
  * One-shot diff. Two shapes:
- *   diff <url>                 — fetch the URL live, diff the CACHED copy
- *                                (old.url) against the freshly fetched body
- *                                (new.markdown). Populate the cache first with
- *                                `wigolo fetch <url>` / `wigolo crawl`.
+ *   diff <url>                 — diff the CACHED copy (old.url) against a
+ *                                freshly fetched body. Populate the cache first
+ *                                with `wigolo fetch <url>` / `wigolo crawl`.
  *   diff --old=… --new=…       — inline text diff, no network.
  */
 export async function executeDiff(args: ParsedArgs, deps: ReplDeps): Promise<DiffExecOutput> {
@@ -62,20 +59,14 @@ export async function executeDiff(args: ParsedArgs, deps: ReplDeps): Promise<Dif
       input.old = { markdown: oldInline ?? '' };
       input.new = { markdown: newInline ?? '' };
     } else if (url) {
-      // Live mode — cached copy vs freshly fetched body.
-      const fetchInput: FetchInput = { url };
-      const fetched = await handleFetch(fetchInput, deps.router);
-      if (!fetched.ok) {
-        return errEnvelope(fetched.error_reason);
-      }
+      // fork: shared resolution reads old cache before force-fetching new.
       input.old = { url };
-      input.new = { markdown: fetched.data.markdown };
     } else {
       return errEnvelope(USAGE);
     }
 
     log.debug('executing diff command', { url, flags: args.flags });
-    const r = await handleDiff(input);
+    const r = await handleDiff(input, deps.router);
     if (!r.ok) {
       return errEnvelope(r.error_reason);
     }

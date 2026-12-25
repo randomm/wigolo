@@ -233,6 +233,19 @@ export function getCachedContent(url: string): CachedContent | null {
   return row ? rowToCachedContent(row) : null;
 }
 
+// fork: diff content_hash lookup selects the newest cached full-body row.
+export function getCachedContentByHash(hash: string): CachedContent | null {
+  const db = getDatabase();
+  const row = db.prepare(`
+    SELECT * FROM url_cache
+    WHERE content_hash = ?
+    ORDER BY fetched_at DESC, id DESC
+    LIMIT 1
+  `).get(hash) as DbRow | undefined;
+
+  return row ? rowToCachedContent(row) : null;
+}
+
 export function getCachedContentByNormalizedUrl(normalizedUrl: string): CachedContent | null {
   const db = getDatabase();
   const row = db.prepare(

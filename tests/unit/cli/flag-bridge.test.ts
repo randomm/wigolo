@@ -84,6 +84,19 @@ describe('coerceFlags — coercion matrix', () => {
     expect(bad.errors[0]).toContain('news');
   });
 
+  it('extract: --execution-mode stealth reaches execution_mode', () => {
+    const spec = toolFlagSpecs('extract').find((s) => s.key === 'execution_mode');
+    expect(spec).toMatchObject({ flag: 'execution-mode', kind: 'enum', enumValues: ['stealth'] });
+
+    const ok = coerceFlags('extract', { 'execution-mode': 'stealth' });
+    expect(ok.errors).toEqual([]);
+    expect(ok.input.execution_mode).toBe('stealth');
+
+    const bad = coerceFlags('extract', { 'execution-mode': 'default' });
+    expect(bad.errors).toHaveLength(1);
+    expect(bad.errors[0]).toContain('--execution-mode');
+  });
+
   it('array of strings: comma-split and trimmed', () => {
     const r = coerceFlags('search', { 'include-domains': 'a.com, b.com' });
     expect(r.errors).toEqual([]);

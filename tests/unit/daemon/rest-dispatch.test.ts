@@ -147,11 +147,14 @@ describe('dispatchTool — the 8 filled tools return plain JSON on success', () 
     expect((r.body as { results: unknown[] }).results).toEqual([]);
   });
 
-  it('extract success → 200 with data', async () => {
+  it('extract success → 200 with data and forwards execution_mode', async () => {
     vi.mocked(handleExtract).mockResolvedValue({ ok: true, data: { data: {}, mode: 'metadata' } } as never);
-    const r = await dispatchTool('extract', { html: '<p>x</p>', mode: 'metadata' }, fakeCtx());
+    const ctx = fakeCtx();
+    const input = { html: '<p>x</p>', mode: 'metadata', execution_mode: 'stealth' };
+    const r = await dispatchTool('extract', input, ctx);
     expect(r.status).toBe(200);
     expect((r.body as { mode: string }).mode).toBe('metadata');
+    expect(handleExtract).toHaveBeenCalledWith(input, ctx.subsystems.router);
   });
 
   it('find_similar success → 200 with results[]', async () => {
@@ -175,11 +178,14 @@ describe('dispatchTool — the 8 filled tools return plain JSON on success', () 
     expect((r.body as { steps: unknown[] }).steps).toEqual([]);
   });
 
-  it('diff success → 200 with the diff output', async () => {
+  it('diff success → 200 with the diff output and forwards the router', async () => {
     vi.mocked(handleDiff).mockResolvedValue({ ok: true, data: { changed: true } } as never);
-    const r = await dispatchTool('diff', { old: { markdown: 'a' }, new: { markdown: 'b' } }, fakeCtx());
+    const ctx = fakeCtx();
+    const input = { old: { markdown: 'a' }, new: { markdown: 'b' } };
+    const r = await dispatchTool('diff', input, ctx);
     expect(r.status).toBe(200);
     expect((r.body as { changed: boolean }).changed).toBe(true);
+    expect(handleDiff).toHaveBeenCalledWith(input, ctx.subsystems.router);
   });
 
   it('watch success → 200 with jobs[]', async () => {
