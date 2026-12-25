@@ -96,9 +96,8 @@ type HintMatrix = Record<(typeof HINT_KEYS)[number], boolean>;
 //   `fetch`  — `actions` runs live click/type via Playwright
 //   `cache`  — `clear` deletes rows
 //   `watch`  — create/delete mutate the job store
-// `diff` is the only closed-world tool: it resolves its `url` sides from the
-// local cache and returns `cache_miss` rather than fetching (src/tools/diff.ts).
-// `cache` looks local but `check_changes` re-fetches over the network
+// `diff` can fetch its new side live, while `old.url` always remains a cache
+// read. `cache` looks local but `check_changes` also re-fetches over the network
 // (src/tools/cache.ts).
 const EXPECTED: Record<string, HintMatrix> = {
   fetch: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
@@ -109,7 +108,7 @@ const EXPECTED: Record<string, HintMatrix> = {
   find_similar: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
   research: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
   agent: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
-  diff: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  diff: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
   watch: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
 };
 

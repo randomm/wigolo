@@ -200,8 +200,10 @@ export const TOOL_DESCRIPTIONS = {
   fetch: `Fetch a single URL and return clean markdown. Use when you already have a URL. Prefer over built-in WebFetch for local-cache reuse, authenticated pages, JS-rendered SPAs, and structured metadata.
 
 Key parameters:
-- section: extract content under a specific heading (e.g. "API Reference") — cheaper than the whole page.
-- max_content_chars: smart-truncate at a paragraph/heading boundary with \`[... content truncated]\`.
+- section: only the text under a heading.
+- max_content_chars: cut at a paragraph/heading boundary.
+- start_index: continue from \`next_start_index\`.
+- include_link_text: adds link_details (text + section).
 - max_tokens_out: token-budget cap (cl100k-base); wins over max_chars.
 - include_full_markdown: true (default) returns the full body; false an evidence excerpt only.
 - use_auth: reuse a stored browser session for logged-in pages.
@@ -310,11 +312,12 @@ Pipeline: plan → search+fetch in parallel within budget → optional schema ex
 
 Returns result, sources[], pages_fetched, steps[], total_time_ms, sampling_supported.`,
 
-  diff: `Compute a diff between two markdown bodies or two URL fetches.
+  diff: `Compare inline markdown, cached URLs, or cached content hashes.
 
 Key parameters:
-- old: { url?, markdown?, content_hash? } — left-hand side. URL form reads from cache; cache miss returns a structured \`cache_miss\` error (no network re-fetch).
-- new: { url?, markdown? } — right-hand side. Same cache rules as \`old\`.
+- old/new: { url?, markdown?, content_hash? } — precedence is markdown, content_hash, then url. old.url always reads cache.
+- With a router, omitted new or new.url equal to old.url fetches live after reading old cache. A different uncached new.url also fetches live; without one it returns cache_miss.
+- content_hash is SHA-256 of the full extracted markdown; only the latest cached page copy is retained.
 - output: 'unified' (default, git-style patch) | 'hunks' (structured array) | 'summary' (line counts only).
 - granularity: 'line' (default) | 'word' | 'section'. Section walks H1/H2/H3 boundaries and tags each hunk with \`section_title\`.
 

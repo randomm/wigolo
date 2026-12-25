@@ -18,6 +18,7 @@ vi.mock('playwright', () => {
           close: vi.fn(async () => {}),
           newPage: vi.fn(async () => ({
             goto: vi.fn(async () => ({ status: () => nav.status, url: () => nav.url, headers: () => nav.headers })),
+            url: () => nav.url,
             content: vi.fn(async () => '<html><body>page body</body></html>'),
             evaluate: vi.fn(async () => 'page body'),
             close: vi.fn(async () => {}),
@@ -106,4 +107,14 @@ describe('getDaemonBrowser egress', () => {
     const res = await fetchWithPlaywright('http://plain.example.test/');
     expect(res.html).toContain('page body');
   });
+});
+
+describe('fetchWithPlaywright landing page', () => {
+  it.each(['http://10.0.0.5/admin', 'http://169.254.169.254/latest/meta-data/', 'file:///etc/hostname'])(
+    'returns no content when the page was redirected to %s',
+    async (landed) => {
+      nav.url = landed;
+      await expect(fetchWithPlaywright('https://public.example.test/')).rejects.toThrow(/redirect/i);
+    },
+  );
 });

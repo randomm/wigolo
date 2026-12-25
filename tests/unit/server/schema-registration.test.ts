@@ -101,6 +101,7 @@ vi.mock('../../../src/searxng/docker.js', () => ({
 
 vi.mock('../../../src/cache/store.js', () => ({
   getCachedContent: vi.fn().mockReturnValue(null),
+  getCachedContentByHash: vi.fn().mockReturnValue(null),
   isExpired: vi.fn().mockReturnValue(false),
   cacheContent: vi.fn(),
 }));

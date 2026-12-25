@@ -81,7 +81,10 @@ export async function runAgentPipeline(
     const execResult = await executeAgentPlan(plan, engines, router, {
       maxPages,
       deadlineMs,
-    }, input.prompt, reportStep);
+    }, input.prompt, reportStep, {
+      forceRefresh: input.force_refresh ?? false,
+      schemaRequested: !!input.schema,
+    });
 
     steps.push(...execResult.steps);
 

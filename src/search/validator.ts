@@ -1,7 +1,78 @@
 import { getConfig } from '../config.js';
+import type { Dispatcher } from 'undici';
 import { createLogger } from '../logger.js';
+import { guardFetchUrl, guardResolvedHost } from '../watch/ssrf.js';
+import { createPinnedAgent } from '../fetch/pinned-dispatcher.js';
+import { egressFetchInit, egressMode, proxyRefusal } from '../fetch/egress-proxy.js'; // fork: search links must use fetch-tier egress policy
 
 const log = createLogger('search');
+const MAX_REDIRECT_HOPS = 5;
+
+async function validateLink(url: string, timeoutMs: number, allowPrivate: boolean): Promise<boolean> {
+  const agents: Dispatcher[] = [];
+  try {
+    return await followLink(url, timeoutMs, allowPrivate, agents);
+  } finally {
+    for (const agent of agents) void agent.close().catch(() => {});
+  }
+}
+
+async function followLink(
+  url: string,
+  timeoutMs: number,
+  allowPrivate: boolean,
+  agents: Dispatcher[],
+): Promise<boolean> {
+  const egress = egressMode();
+  if (egress.kind === 'misconfigured') return false;
+
+  const signal = AbortSignal.timeout(timeoutMs);
+  let current = url;
+  if (!guardFetchUrl(current, 'target url', { allowPrivate }).ok) return false;
+  const seen = new Set<string>();
+
+  for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop++) {
+    if (seen.has(current)) return false;
+    seen.add(current);
+
+    // Delegation leaves name resolution to the proxy; direct hops need the
+    // same resolved-address check as the PDF probe before connecting.
+    let pinned: Dispatcher | undefined;
+    if (egress.kind !== 'delegated') {
+      const rhost = new URL(current).hostname;
+      const isIpLiteral = /^\d{1,3}(\.\d{1,3}){3}$/.test(rhost) || rhost.includes(':');
+      if (!isIpLiteral) {
+        const resolved = await guardResolvedHost(rhost, 'target url', { allowPrivate });
+        if (!resolved.ok || !resolved.addresses?.length) return false;
+        // Connect to the checked address; a second lookup could answer differently.
+        pinned = createPinnedAgent(rhost, resolved.addresses);
+        agents.push(pinned);
+      }
+    }
+
+    const response = await fetch(current, {
+      method: 'HEAD',
+      redirect: 'manual',
+      signal,
+      ...(pinned ? { dispatcher: pinned } : egressFetchInit(egress)),
+    } as RequestInit); // fork: delegated search validation must use the explicit proxy dispatcher
+    if (egress.kind === 'delegated' && proxyRefusal(response, current)) {
+      try { await response.arrayBuffer(); } catch { /* drain */ }
+      return false;
+    }
+
+    if (response.status >= 300 && response.status < 400) {
+      const location = response.headers.get('location');
+      if (!location) return response.status < 400;
+      try { await response.arrayBuffer(); } catch { /* drain */ }
+      current = new URL(location, current).toString();
+      if (!guardFetchUrl(current, 'redirect location', { allowPrivate }).ok) return false;
+      continue;
+    }
+    return response.status < 400;
+  }
+  return false;
+}
 
 export async function validateLinks<T extends { url: string }>(
   results: T[],
@@ -19,12 +90,8 @@ export async function validateLinks<T extends { url: string }>(
     const batch = results.slice(i, i + maxConcurrent);
     const checks = batch.map(async (result): Promise<{ result: T; ok: boolean }> => {
       try {
-        const response = await fetch(result.url, {
-          method: 'HEAD',
-          redirect: 'follow',
-          signal: AbortSignal.timeout(timeoutMs),
-        });
-        return { result, ok: response.status < 400 };
+        const ok = await validateLink(result.url, timeoutMs, config.fetchAllowPrivate);
+        return { result, ok };
       } catch {
         log.debug('link validation failed', { url: result.url });
         return { result, ok: false };

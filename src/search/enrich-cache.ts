@@ -19,6 +19,9 @@ export interface EnrichCacheHit {
    * so a cache-served source participates in shell-completeness accounting
    * instead of silently bypassing it (upstream v0.3.6 port requirement). */
   contentCompleteness?: CachedContent['contentCompleteness'];
+  /** The row's stored raw HTML, absent when blank. The agent tool needs it for
+   * schema extraction; research ignores it. */
+  rawHtml?: string;
 }
 
 /**
@@ -87,6 +90,7 @@ export function lookupEnrichmentCache(
         cachedAt: row.fetchedAt,
         stale: false,
         contentCompleteness: row.contentCompleteness,
+        rawHtml: row.rawHtml || undefined,
       };
     }
 
@@ -106,6 +110,7 @@ export function lookupEnrichmentCache(
       cachedAt: row.fetchedAt,
       stale: usable.stale,
       contentCompleteness: row.contentCompleteness,
+      rawHtml: row.rawHtml || undefined,
     };
   } catch (err) {
     log.debug('enrichment cache lookup failed — falling through to live fetch', {

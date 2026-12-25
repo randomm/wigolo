@@ -13,6 +13,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 // it in so capture reflects the hydrated page.
 
 interface FakePage {
+  url: ReturnType<typeof vi.fn>;
   goto: ReturnType<typeof vi.fn>;
   waitForFunction: ReturnType<typeof vi.fn>;
   waitForLoadState: ReturnType<typeof vi.fn>;
@@ -27,6 +28,7 @@ let fakePage: FakePage;
 
 function makePage(): FakePage {
   return {
+    url: vi.fn(() => 'https://react.dev/reference/react'),
     goto: vi.fn().mockResolvedValue(undefined),
     // networkidle resolves on the next microtask — i.e. "fast", like react.dev.
     waitForLoadState: vi.fn().mockImplementation(() => {
@@ -71,6 +73,12 @@ vi.mock('playwright', () => {
   const stub = { launch, executablePath: () => '/fake/chrome' };
   return { chromium: stub, firefox: stub, webkit: stub };
 });
+
+// The name check before navigation would do a real DNS lookup.
+vi.mock('../../../src/watch/ssrf.js', async (orig) => ({
+  ...(await orig<typeof import('../../../src/watch/ssrf.js')>()),
+  guardResolvedHost: async () => ({ ok: true, addresses: [] }),
+}));
 
 vi.mock('node:fs', async (orig) => {
   const actual = await orig<typeof import('node:fs')>();

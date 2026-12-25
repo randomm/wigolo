@@ -6,8 +6,11 @@ import { guardFetchUrl, guardResolvedHost } from '../watch/ssrf.js';
 import { createPinnedAgent } from './pinned-dispatcher.js';
 import { shouldProxyHop } from './proxy-dispatcher.js';
 import { readCapped } from './read-capped.js';
+import { shouldStripCredentialsOnRedirect, stripCredentialHeaders } from './redirect-headers.js';
 import { egressMode, egressMisconfiguredMessage, egressProxyDispatcher, proxyRefusal } from './egress-proxy.js'; // fork: egress-proxy-ssrf
 import type { Dispatcher } from 'undici';
+
+export { isCredentialHeader } from './redirect-headers.js';
 
 export interface HttpFetchOptions {
   headers?: Record<string, string>;
@@ -45,16 +48,6 @@ const UTF8 = new TextDecoder();
 
 function bufferLooksLikePdf(buf: Buffer): boolean {
   return buf.length >= PDF_MAGIC.length && buf.subarray(0, PDF_MAGIC.length).toString('latin1') === PDF_MAGIC;
-}
-
-/** True when both URLs resolve to the same hostname (host-equality, not eTLD+1).
- *  Malformed inputs are treated as different hosts (fail closed). */
-function isSameHost(a: string, b: string): boolean {
-  try {
-    return new URL(a).hostname === new URL(b).hostname;
-  } catch {
-    return false;
-  }
 }
 
 const RETRYABLE_STATUSES = new Set([429, 502, 503]);
@@ -182,6 +175,8 @@ async function fetchWithRedirects(
   const visited = new Set<string>();
   let currentUrl = originalUrl;
   let redirectCount = 0;
+  // Once a redirect strips credentials, later hops reuse this filtered set.
+  let hopHeaders: Record<string, string> = { ...options.headers };
   // Every Agent created across the redirect chain, kept only so the finally below can close them
   // once the body has been consumed. An Agent left open is a socket leak, and the body is read
   // inside this function, so closing on the way out is safe.
@@ -293,14 +288,7 @@ async function fetchWithRedirects(
     let response: Response;
     try {
       const ua = getRotatingUserAgent(getConfig());
-      const mergedHeaders: Record<string, string> = { 'User-Agent': ua, ...options.headers };
-      // Never carry a Cookie across a cross-host redirect hop. A reused anti-bot
-      // clearance cookie is host-scoped; leaking it to a different host on a 3xx
-      // would send a credential to an unintended origin.
-      if (!isSameHost(originalUrl, currentUrl)) {
-        delete mergedHeaders['Cookie'];
-        delete mergedHeaders['cookie'];
-      }
+      const mergedHeaders: Record<string, string> = { 'User-Agent': ua, ...hopHeaders };
       // Conditional GET: inject If-None-Match / If-Modified-Since so the
       // server can return 304 + no body when the resource hasn't changed.
       // Callers (eg. etag-incremental crawl) wire these from the persisted
@@ -384,8 +372,12 @@ async function fetchWithRedirects(
         throw new HttpFetchError(`Too many redirects (>${maxRedirects}) from ${originalUrl}`, false);
       }
 
-      // Resolve relative redirects
-      currentUrl = new URL(location, currentUrl).toString();
+      // Resolve relative redirects and filter credentials before the next hop.
+      const nextUrl = new URL(location, currentUrl).toString();
+      if (shouldStripCredentialsOnRedirect(currentUrl, nextUrl)) {
+        hopHeaders = stripCredentialHeaders(hopHeaders) ?? {};
+      }
+      currentUrl = nextUrl;
 
       // SSRF re-guard on EVERY resolved redirect target — a public URL must
       // not be able to 302 the fetch onto a private/LAN host or a cloud

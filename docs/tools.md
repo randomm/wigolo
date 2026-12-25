@@ -75,6 +75,8 @@ Fetch one URL as clean markdown. Smart tiered routing: plain HTTP first, escalat
 | `url` | string | Required. |
 | `render_js` | enum | `auto` (default), `always`, `never`. |
 | `section` / `section_index` | string / number | Return only the section under a heading. |
+| `start_index` | integer | Resume a long page: offset into the markdown (or section) to start from, in UTF-16 units (JavaScript string length; an emoji counts as two). Applies before every budget. Non-negative integer, else `invalid_input`. |
+| `include_link_text` | boolean | Also return `link_details`: each link's text (first non-empty, capped at 200 characters) and nearest preceding heading. `links` is unchanged. Default `false`. |
 | `max_content_chars` | number | Smart truncation at a paragraph boundary with a marker (preferred over `max_chars` hard slice). |
 | `use_auth` | boolean | Use your stored browser session (see [configuration](./configuration.md#fetch-and-browser-engine)). |
 | `actions` | array | Sequential browser actions before extraction: `click`, `type`, `wait`, `wait_for`, `scroll`, `screenshot`. Forces browser rendering. |
@@ -82,21 +84,28 @@ Fetch one URL as clean markdown. Smart tiered routing: plain HTTP first, escalat
 | `headers` | object | Extra request headers. |
 | `mode` | enum | `cache` (HTTP-only, stale ok), `default`, `stealth` (full browser render). |
 
-Response: `markdown`, `title`, page metadata, cache status, and content-change info against the cached copy. A challenge that doesn't clear is labeled `blocked_by_challenge` — an honest failure, never junk content (see [troubleshooting](./troubleshooting.md#blocked_by_challenge)).
+Response: `markdown`, `title`, page metadata, cache status, and content-change info against the cached copy. When the text is clipped or `start_index` is given, it also carries `total_chars` (length of the full markdown or section before windowing) and `next_start_index` (present only while text remains; pass it as the next `start_index`). Concatenating the windows reproduces the full markdown, with the `[... content truncated]` marker removed. `content_hash` is the hash of the full body on every window, so a change between windows is detectable. `include_link_text` adds `link_details`. A challenge that doesn't clear is labeled `blocked_by_challenge` — an honest failure, never junk content (see [troubleshooting](./troubleshooting.md#blocked_by_challenge)).
 
 ```json
 { "url": "https://nextjs.org/docs/app/building-your-application/caching",
   "section": "Data Cache", "max_content_chars": 4000 }
 ```
 
+Reading a long page in windows:
+
+```json
+{ "url": "https://example.com/long-report", "max_tokens_out": 2000, "start_index": 0 }
+```
+Then repeat with `start_index` set to the previous response's `next_start_index` until it is absent.
+
 ## crawl
 
-Multi-page crawl into the local cache: BFS/DFS link-following, sitemap-driven, or `map` for URL discovery without content. Respects robots.txt by default, rate-limits per domain, dedupes anchor fragments, and revalidates with ETags. Crawled pages power later `cache` and `find_similar` calls.
+Multi-page crawl into the local cache: BFS/DFS link-following, sitemap-driven, `auto` (sitemap first, BFS fallback), or `map` for URL discovery without content. Respects robots.txt by default, rate-limits per domain, dedupes anchor fragments, and revalidates with ETags. Crawled pages power later `cache` and `find_similar` calls.
 
 | Param | Type | Notes |
 | --- | --- | --- |
 | `url` | string | Seed URL. Required. |
-| `strategy` | enum | `bfs` (default behavior), `dfs`, `sitemap`, `map` (URLs only — fast). |
+| `strategy` | enum | `bfs` (default behavior), `dfs`, `sitemap`, `map` (URLs only — fast), `auto` (sitemap when available, otherwise BFS). |
 | `max_depth` | number | Default 2. |
 | `max_pages` | number | Default 20. |
 | `include_patterns` / `exclude_patterns` | string[] | URL regex allow/deny. |
@@ -123,7 +132,7 @@ Query the persistent local knowledge cache — every page wigolo has already see
 | `stats` | boolean | Totals: URL count, size, date range. |
 | `clear` | boolean | Delete matching entries (requires at least one filter). |
 | `check_changes` | boolean | Re-fetch matching URLs and report changed/unchanged with diff summaries. |
-| `limit` | number | Default 20. |
+| `limit` | number | Default 5. |
 
 ```json
 { "query": "connection pool exhaustion", "mode": "hybrid", "limit": 10 }
@@ -142,7 +151,7 @@ Structured data out of any page (or raw HTML you pass in) — no LLM required fo
 | `selector` | CSS-selector extraction (`css_selector` required; `multiple` for all matches). |
 | `brand` | Logo, favicon, colors, fonts, social links — with provenance; favicons never promoted to `logo_url`. |
 
-Also: `named_schema` (`Article`, `Recipe`, `Product`, `CodeSnippet`, `Paper`, `EventListing`) for strict heuristic-only extraction into a known shape, and `html` to extract from markup you already have.
+Also: `named_schema` (`Article`, `Recipe`, `Product`, `CodeSnippet`, `Paper`, `EventListing`) for strict heuristic-only extraction into a known shape, and `html` to extract from markup you already have. Set `execution_mode: "stealth"` with a URL to force full browser rendering and bypass the cache and standard router.
 
 ```json
 { "url": "https://www.postgresql.org/support/versioning/", "mode": "tables" }
@@ -200,6 +209,9 @@ Autonomous data gathering: plans queries and URLs from a natural-language prompt
 | `max_pages` | number | Default 10, max 100. |
 | `max_time_ms` | number | Default 60000. |
 | `stream` | boolean | Per-step progress notifications (MCP transport only). |
+| `force_refresh` | boolean | Bypass the source-gathering cache: fetch every page live. |
+
+`force_refresh` works as on `research`: a page already in the local knowledge cache is served from disk unless it is set. Temporal prompts ("latest", versions, news) only accept a row inside `WIGOLO_ENRICH_TEMPORAL_MAX_AGE_MIN`; evergreen prompts accept a stale-within-grace row, flagged `content_stale`. A schema request never takes a cached row without raw HTML; that page is fetched live. Sources served from cache carry `content_cached` / `content_cached_at` / (when evergreen-stale) `content_stale`.
 
 Response: `result` (structured data in schema mode, synthesized text otherwise), `sources` (what was fetched, with per-source status), `steps` (the full plan/execute/synthesize log), and an explicit `warning` when the schema couldn't be honored or fetches failed — partial results are labeled, not disguised.
 
@@ -211,12 +223,16 @@ Response: `result` (structured data in schema mode, synthesized text otherwise),
 
 ## diff
 
-Compare two versions of content: a live URL against its cached copy (populate the cache with `fetch`/`crawl` first), two URLs, two markdown blobs, or a cached `content_hash` against anything.
+Compare two versions of content using inline markdown, cached URLs, or cached `content_hash` values. Both sides accept `url`, `markdown`, and `content_hash`; precedence is `markdown`, then `content_hash`, then `url`. A hash is the SHA-256 of the full extracted markdown returned by `fetch`.
+
+`old.url` always reads the cache and never fetches. When a router is available, an omitted `new` or a `new.url` equal to `old.url` fetches the new side live **after** reading the old cached body. A different `new.url` uses its cached copy when present and fetches live only on a miss; without a router, a miss remains `cache_miss`.
+
+The cache retains only the latest copy of each page. An unknown hash therefore returns `cache_miss`: a hash of an older version cannot be found. Malformed hashes return `invalid_input`.
 
 | Param | Type | Notes |
 | --- | --- | --- |
-| `old` | object | One of `{ url, markdown, content_hash }`. |
-| `new` | object | One of `{ url, markdown }`. |
+| `old` | object | Left side: `url`, `markdown`, and/or `content_hash`, with the precedence above. |
+| `new` | object | Right side: `url`, `markdown`, and/or `content_hash`; URL resolution follows the live-fetch rules above. |
 | `output` | enum | `unified` (git-style patch, default), `hunks` (structured per-section), `summary` (counts only: `added_lines`, `removed_lines`, `modified_lines`, `total_changed_chars`). |
 | `granularity` | enum | `line` (default), `word` (token-level — tighter for intra-line edits), `section` (walks H1/H2/H3 boundaries). |
 

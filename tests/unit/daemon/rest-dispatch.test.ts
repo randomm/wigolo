@@ -147,11 +147,14 @@ describe('dispatchTool — the 8 filled tools return plain JSON on success', () 
     expect((r.body as { results: unknown[] }).results).toEqual([]);
   });
 
-  it('extract success → 200 with data', async () => {
+  it('extract success → 200 with data and forwards execution_mode', async () => {
     vi.mocked(handleExtract).mockResolvedValue({ ok: true, data: { data: {}, mode: 'metadata' } } as never);
-    const r = await dispatchTool('extract', { html: '<p>x</p>', mode: 'metadata' }, fakeCtx());
+    const ctx = fakeCtx();
+    const input = { html: '<p>x</p>', mode: 'metadata', execution_mode: 'stealth' };
+    const r = await dispatchTool('extract', input, ctx);
     expect(r.status).toBe(200);
     expect((r.body as { mode: string }).mode).toBe('metadata');
+    expect(handleExtract).toHaveBeenCalledWith(input, ctx.subsystems.router);
   });
 
   it('find_similar success → 200 with results[]', async () => {
@@ -175,11 +178,14 @@ describe('dispatchTool — the 8 filled tools return plain JSON on success', () 
     expect((r.body as { steps: unknown[] }).steps).toEqual([]);
   });
 
-  it('diff success → 200 with the diff output', async () => {
+  it('diff success → 200 with the diff output and forwards the router', async () => {
     vi.mocked(handleDiff).mockResolvedValue({ ok: true, data: { changed: true } } as never);
-    const r = await dispatchTool('diff', { old: { markdown: 'a' }, new: { markdown: 'b' } }, fakeCtx());
+    const ctx = fakeCtx();
+    const input = { old: { markdown: 'a' }, new: { markdown: 'b' } };
+    const r = await dispatchTool('diff', input, ctx);
     expect(r.status).toBe(200);
     expect((r.body as { changed: boolean }).changed).toBe(true);
+    expect(handleDiff).toHaveBeenCalledWith(input, ctx.subsystems.router);
   });
 
   it('watch success → 200 with jobs[]', async () => {
@@ -225,5 +231,35 @@ describe('dispatchTool — URL-bearing routes run the serve-mode target guard', 
     const r = await dispatchTool('bogus', {}, fakeCtx());
     expect(r.status).toBe(501);
     expect((r.body as { error_reason: string }).error_reason).toBe('not_implemented');
+  });
+});
+
+// diff can fetch its new side live, so it owes the same serve-mode target check
+// as every other tool that fetches a caller's URL.
+describe('dispatchTool — diff serve-mode target guard', () => {
+  const served = (): DispatchContext => ({ ...fakeCtx(), bindIsLoopback: false });
+
+  it.each([
+    ['new.url', { old: { markdown: 'a' }, new: { url: 'http://127.0.0.1:8080/x' } }],
+    ['old.url when new is omitted', { old: { url: 'http://127.0.0.1:8080/x' } }],
+    ['new.url equal to old.url', { old: { url: 'http://127.0.0.1:8080/x' }, new: { url: 'http://127.0.0.1:8080/x' } }],
+    ['old.url beside old.markdown, new omitted', { old: { markdown: 'a', url: 'http://127.0.0.1:8080/x' } }],
+    ['new.url beside a null markdown', { old: { markdown: 'a' }, new: { markdown: null, url: 'http://127.0.0.1:8080/x' } }],
+    ['a loopback hostname', { old: { markdown: 'a' }, new: { url: 'http://localhost:8080/x' } }],
+  ])('refuses a loopback target in %s', async (_name, input) => {
+    vi.mocked(handleDiff).mockReset();
+    const r = await dispatchTool('diff', input, served());
+    expect(r.status).toBe(400);
+    expect(handleDiff).not.toHaveBeenCalled();
+  });
+
+  it('does not check a URL that inline markdown makes unused', async () => {
+    vi.mocked(handleDiff).mockResolvedValue({ ok: true, data: { changed: false } } as never);
+    const r = await dispatchTool(
+      'diff',
+      { old: { markdown: 'a' }, new: { markdown: 'b', url: 'http://127.0.0.1/x' } },
+      served(),
+    );
+    expect(r.status).toBe(200);
   });
 });

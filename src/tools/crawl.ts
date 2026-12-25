@@ -16,6 +16,7 @@ import { countTokens } from '../search/tokens.js';
 import { createLogger } from '../logger.js';
 import { guardFetchUrl } from '../watch/ssrf.js';
 import { getConfig } from '../config.js';
+import { guardServeTarget } from '../daemon/rest/target-guard.js';
 
 const log = createLogger('crawl');
 
@@ -30,6 +31,16 @@ const MAX_TOKENS_OUT_CEILING = 60000;
 // Per-page floor so a page with real markdown is never emptied while an earlier
 // page kept content, even when the shared budget is exhausted.
 const MIN_TOKENS_PER_PAGE = 256;
+
+// fork: sitemaps and links are the crawled site's own text, so every URL they name
+// gets the seed's check. A crawl that did not start on loopback may not reach it.
+function crawlTargetCheck(seed: string): (url: string) => string | null {
+  const bindIsLoopback = !guardServeTarget(seed, { bindIsLoopback: false }).ok;
+  return (url) => {
+    const guard = guardServeTarget(url, { bindIsLoopback });
+    return guard.ok ? null : guard.reason;
+  };
+}
 
 export async function handleCrawl(
   input: CrawlInput,
@@ -60,7 +71,12 @@ export async function handleCrawl(
 
     // Crawler needs full markdown internally for dedup; opt in explicitly so
     // handleFetch's default strip does not steal page bodies mid-crawl.
+    const refusal = crawlTargetCheck(input.url);
     const fetchFn = async (url: string) => {
+      const refused = refusal(url);
+      if (refused) {
+        return { url, title: '', markdown: '', metadata: {}, links: [], images: [], cached: false, error: refused };
+      }
       const r = await handleFetch({ url, use_auth: input.use_auth, include_full_markdown: true }, router);
       if (!r.ok) {
         return {
@@ -84,8 +100,11 @@ export async function handleCrawl(
       return r.data;
     };
 
-    const rawFetchFn = async (url: string) =>
-      router.fetch(url, { renderJs: 'never' });
+    const rawFetchFn = async (url: string) => {
+      const refused = refusal(url);
+      if (refused) throw new Error(refused);
+      return router.fetch(url, { renderJs: 'never' });
+    };
 
     const crawler = new Crawler(fetchFn, rawFetchFn);
     const result = await crawler.crawl(input);
@@ -225,7 +244,10 @@ async function handleMapStrategy(
   input: CrawlInput,
   router: SmartRouter,
 ): Promise<MapOutput & { crawled: number }> {
+  const refusal = crawlTargetCheck(input.url);
   const httpFetchFn = async (url: string) => {
+    const refused = refusal(url);
+    if (refused) throw new Error(refused);
     const raw = await router.fetch(url, { renderJs: 'never' });
     return { html: raw.html, finalUrl: raw.finalUrl, statusCode: raw.statusCode };
   };

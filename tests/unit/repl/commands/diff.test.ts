@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import type { DiffOutput, FetchOutput, StageResult } from '../../../../src/types.js';
+import type { DiffOutput, StageResult } from '../../../../src/types.js';
 import type { ReplDeps } from '../../../../src/repl/commands/types.js';
 
 vi.mock('../../../../src/tools/diff.js', () => ({
@@ -35,95 +35,68 @@ describe('executeDiff', () => {
     expect(handleDiff).not.toHaveBeenCalled();
   });
 
-  it('one-shot diff <url>: fetches live, diffs cached (old.url) vs live (new.markdown)', async () => {
-    const live: StageResult<FetchOutput> = {
-      ok: true,
-      data: {
-        url: 'https://example.com',
-        title: 'Example',
-        markdown: 'live body',
-        metadata: {},
-        links: [],
-        images: [],
-        cached: false,
-      },
-    };
-    vi.mocked(handleFetch).mockResolvedValue(live);
+  it('one-shot diff <url> delegates cached old.url versus live new resolution', async () => {
     vi.mocked(handleDiff).mockResolvedValue(okDiff);
+    const d = deps();
 
     const result = await executeDiff(
       { command: 'diff', positional: ['https://example.com'], flags: {} },
-      deps(),
+      d,
     );
 
-    expect(handleFetch).toHaveBeenCalledWith(
-      expect.objectContaining({ url: 'https://example.com' }),
-      expect.anything(),
-    );
+    expect(handleFetch).not.toHaveBeenCalled();
     expect(handleDiff).toHaveBeenCalledWith(
-      expect.objectContaining({
-        old: { url: 'https://example.com' },
-        new: { markdown: 'live body' },
-      }),
+      { old: { url: 'https://example.com' } },
+      d.router,
     );
     expect(result).toEqual(okDiff.data);
   });
 
   it('passes --output and --granularity through', async () => {
-    vi.mocked(handleFetch).mockResolvedValue({
-      ok: true,
-      data: {
-        url: 'https://example.com', title: '', markdown: 'x', metadata: {},
-        links: [], images: [], cached: false,
-      },
-    });
     vi.mocked(handleDiff).mockResolvedValue(okDiff);
+    const d = deps();
 
     await executeDiff(
       { command: 'diff', positional: ['https://example.com'], flags: { output: 'summary', granularity: 'word' } },
-      deps(),
+      d,
     );
     expect(handleDiff).toHaveBeenCalledWith(
       expect.objectContaining({ output: 'summary', granularity: 'word' }),
+      d.router,
     );
   });
 
   it('inline mode: --old and --new markdown skip the live fetch', async () => {
     vi.mocked(handleDiff).mockResolvedValue(okDiff);
+    const d = deps();
     const result = await executeDiff(
       { command: 'diff', positional: [], flags: { old: 'old text', new: 'new text' } },
-      deps(),
+      d,
     );
     expect(handleFetch).not.toHaveBeenCalled();
     expect(handleDiff).toHaveBeenCalledWith(
-      expect.objectContaining({
+      {
         old: { markdown: 'old text' },
         new: { markdown: 'new text' },
-      }),
+      },
+      d.router,
     );
     expect(result).toEqual(okDiff.data);
   });
 
-  it('surfaces a failed live fetch as a diff error envelope', async () => {
-    vi.mocked(handleFetch).mockResolvedValue({
-      ok: false, error: 'fetch_failed', error_reason: 'network down', stage: 'fetch',
+  it('surfaces a live fetch failure returned by handleDiff as a diff error envelope', async () => {
+    vi.mocked(handleDiff).mockResolvedValue({
+      ok: false, error: 'fetch_failed', error_reason: 'network down', stage: 'diff',
     });
     const result = await executeDiff(
       { command: 'diff', positional: ['https://example.com'], flags: {} },
       deps(),
     );
     expect(result.error).toContain('network down');
-    expect(handleDiff).not.toHaveBeenCalled();
+    expect(handleFetch).not.toHaveBeenCalled();
   });
 
   it('surfaces a handleDiff failure as an error envelope', async () => {
-    vi.mocked(handleFetch).mockResolvedValue({
-      ok: true,
-      data: {
-        url: 'https://example.com', title: '', markdown: 'x', metadata: {},
-        links: [], images: [], cached: false,
-      },
-    });
     vi.mocked(handleDiff).mockResolvedValue({
       ok: false, error: 'cache_miss', error_reason: 'No cached content', stage: 'diff',
     });
@@ -135,7 +108,7 @@ describe('executeDiff', () => {
   });
 
   it('handles thrown exceptions', async () => {
-    vi.mocked(handleFetch).mockRejectedValue(new Error('boom'));
+    vi.mocked(handleDiff).mockRejectedValue(new Error('boom'));
     const result = await executeDiff(
       { command: 'diff', positional: ['https://example.com'], flags: {} },
       deps(),

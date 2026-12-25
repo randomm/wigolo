@@ -60,6 +60,21 @@ export interface FetchInput {
   include_full_markdown?: boolean;
   citation_format?: CitationFormat;
   mode?: Mode;
+  /** fork: character offset into the full markdown (or section) to resume from. */
+  start_index?: number;
+  /** fork: also return link_details (link text and nearest heading per URL). */
+  include_link_text?: boolean;
+}
+
+/**
+ * fork: one link from the page. `links` stays a string[] of URLs; this is the
+ * opt-in companion, one entry per URL in the same order.
+ */
+export interface LinkDetail {
+  url: string;
+  text: string;
+  /** Nearest preceding heading's text, when the link has one. */
+  section?: string;
 }
 
 /**
@@ -121,6 +136,12 @@ export interface FetchOutput {
    * beyond the truncation point is silently invisible.
    */
   content_hash?: string;
+  /** fork: length of the full markdown (or section) before windowing. Present when start_index is given or the text is clipped. */
+  total_chars?: number;
+  /** fork: offset to pass as start_index for the next window. Present only when text remains. */
+  next_start_index?: number;
+  /** fork: present when include_link_text is true. */
+  link_details?: LinkDetail[];
   evidence?: EvidenceItem[];
   /**
    * Per-site structured JSON, present only when a site extractor matched the
@@ -932,6 +953,9 @@ export interface AgentInput {
   max_tokens_out?: number;
   include_full_markdown?: boolean;
   citation_format?: CitationFormat;
+  /** Skip the enrichment cache read for source gathering (live fetch every
+   *  page). Mirrors research force_refresh. */
+  force_refresh?: boolean;
 }
 
 export interface AgentSource {
@@ -947,6 +971,11 @@ export interface AgentSource {
    * schemas. Optional — sources without it fall back to the markdown body.
    */
   rawHtml?: string;
+  /** Cache-serve provenance, set when the body came from `url_cache` (same
+   *  semantics as ResearchSource). */
+  content_cached?: boolean;
+  content_cached_at?: string;
+  content_stale?: boolean;
 }
 
 export interface AgentStep {

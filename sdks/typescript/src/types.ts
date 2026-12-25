@@ -33,13 +33,14 @@ export type TimeRange = 'day' | 'week' | 'month' | 'year';
 
 /** `diff` old-side reference: a URL, inline markdown, or a cached content hash. */
 export type DiffOld = { url: string } | { markdown: string } | { content_hash: string };
-/** `diff` new-side reference: a URL or inline markdown. */
-export type DiffNew = { url: string } | { markdown: string };
+/** `diff` new-side reference: a URL, inline markdown, or a cached content hash. */
+export type DiffNew = { url: string } | { markdown: string } | { content_hash: string };
 
 // ---- search ----
 
 export interface SearchRequest {
   query: string | string[];
+  objective?: string;
   max_results?: number;
   read?: number;
   max_fetches?: number;
@@ -103,6 +104,8 @@ export interface FetchRequest {
   citation_format?: CitationFormat;
   actions?: unknown[];
   mode?: string;
+  start_index?: number;
+  include_link_text?: boolean;
 }
 
 export type FetchResponse = WithExtras<{
@@ -119,6 +122,9 @@ export type FetchResponse = WithExtras<{
   evidence?: unknown[];
   response_time_ms?: number;
   error?: string;
+  total_chars?: number;
+  next_start_index?: number;
+  link_details?: unknown[];
 }>;
 
 // ---- crawl ----
@@ -179,6 +185,7 @@ export interface ExtractRequest {
   url?: string;
   html?: string;
   mode?: string;
+  execution_mode?: 'stealth';
   css_selector?: string;
   multiple?: boolean;
   schema?: Json;
@@ -240,6 +247,7 @@ export interface ResearchRequest {
   max_tokens_out?: number;
   include_full_markdown?: boolean;
   citation_format?: CitationFormat;
+  force_refresh?: boolean;
 }
 
 export type ResearchResponse = WithExtras<{
@@ -265,6 +273,8 @@ export interface AgentRequest {
   max_time_ms?: number;
   /** Accepted by the schema but INERT over this transport (no notification channel). */
   stream?: boolean;
+  /** Bypass the source-gathering cache: fetch every page live. */
+  force_refresh?: boolean;
   max_tokens_out?: number;
   include_full_markdown?: boolean;
   citation_format?: CitationFormat;

@@ -303,6 +303,7 @@ class Client:
         self,
         *,
         query: Union[str, list[str]],
+        objective: Optional[str] = None,
         max_results: Optional[int] = None,
         read: Optional[int] = None,
         max_fetches: Optional[int] = None,
@@ -338,6 +339,7 @@ class Client:
             "search",
             {
                 "query": query,
+                "objective": objective,
                 "max_results": max_results,
                 "read": read,
                 "max_fetches": max_fetches,
@@ -380,6 +382,8 @@ class Client:
         max_content_chars: Optional[int] = None,
         section: Optional[str] = None,
         section_index: Optional[int] = None,
+        start_index: Optional[int] = None,
+        include_link_text: Optional[bool] = None,
         screenshot: Optional[bool] = None,
         headers: Optional[dict[str, str]] = None,
         force_refresh: Optional[bool] = None,
@@ -401,6 +405,8 @@ class Client:
                 "max_content_chars": max_content_chars,
                 "section": section,
                 "section_index": section_index,
+                "start_index": start_index,
+                "include_link_text": include_link_text,
                 "screenshot": screenshot,
                 "headers": headers,
                 "force_refresh": force_refresh,
@@ -488,6 +494,7 @@ class Client:
         url: Optional[str] = None,
         html: Optional[str] = None,
         mode: Optional[str] = None,
+        execution_mode: Optional[str] = None,
         css_selector: Optional[str] = None,
         multiple: Optional[bool] = None,
         schema: Optional[Any] = None,
@@ -502,6 +509,7 @@ class Client:
                 "url": url,
                 "html": html,
                 "mode": mode,
+                "execution_mode": execution_mode,
                 "css_selector": css_selector,
                 "multiple": multiple,
                 "schema": schema,
@@ -563,6 +571,7 @@ class Client:
         max_tokens_out: Optional[int] = None,
         include_full_markdown: Optional[bool] = None,
         citation_format: Optional[str] = None,
+        force_refresh: Optional[bool] = None,
         timeout: Optional[float] = None,
     ) -> Any:
         """Multi-step research over the web.
@@ -582,6 +591,7 @@ class Client:
                 "max_tokens_out": max_tokens_out,
                 "include_full_markdown": include_full_markdown,
                 "citation_format": citation_format,
+                "force_refresh": force_refresh,
             },
             timeout,
         )
@@ -595,6 +605,7 @@ class Client:
         max_pages: Optional[int] = None,
         max_time_ms: Optional[int] = None,
         stream: Optional[bool] = None,
+        force_refresh: Optional[bool] = None,
         max_tokens_out: Optional[int] = None,
         include_full_markdown: Optional[bool] = None,
         citation_format: Optional[str] = None,
@@ -613,6 +624,7 @@ class Client:
                 "max_pages": max_pages,
                 "max_time_ms": max_time_ms,
                 "stream": stream,
+                "force_refresh": force_refresh,
                 "max_tokens_out": max_tokens_out,
                 "include_full_markdown": include_full_markdown,
                 "citation_format": citation_format,
@@ -632,7 +644,7 @@ class Client:
         """Diff two content sources.
 
         ``old`` is one of ``{url}`` | ``{markdown}`` | ``{content_hash}``;
-        ``new`` is ``{url}`` | ``{markdown}``. ``output``:
+        ``new`` takes the same three. ``output``:
         unified|hunks|summary. ``granularity``: line|word|section.
         """
         return self._call_tool(

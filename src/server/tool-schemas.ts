@@ -35,6 +35,15 @@ export const FETCH_TOOL_SCHEMA = {
       type: 'number',
       description: 'Index of the section match (default: 0)',
     },
+    start_index: {
+      type: 'integer',
+      minimum: 0,
+      description: 'Character offset to start from; resume with next_start_index. Applies before every budget.',
+    },
+    include_link_text: {
+      type: 'boolean',
+      description: 'Also return link_details: link text and nearest heading per link (default: false).',
+    },
     screenshot: {
       type: 'boolean',
       description: 'Capture a screenshot (default: false)',
@@ -240,8 +249,8 @@ export const CRAWL_TOOL_SCHEMA = {
     max_pages: { type: 'number', description: 'Maximum pages to crawl (default: 20)' },
     strategy: {
       type: 'string',
-      enum: ['bfs', 'dfs', 'sitemap', 'map'],
-      description: 'Crawl strategy: bfs (breadth-first), dfs (depth-first), sitemap (use sitemap.xml), map (URL-only discovery — returns list of URLs without content, faster than full crawl)',
+      enum: ['bfs', 'dfs', 'sitemap', 'map', 'auto'],
+      description: 'Crawl strategy: bfs, dfs, sitemap, map (URLs only), or auto (sitemap first, BFS fallback)',
     },
     include_patterns: {
       type: 'array',
@@ -310,7 +319,7 @@ export const CACHE_TOOL_SCHEMA = {
     },
     limit: {
       type: 'number',
-      description: 'Maximum number of results to return (default 20).',
+      description: 'Maximum number of results to return (default 5).',
     },
     max_tokens_out: {
       type: 'number',
@@ -329,6 +338,11 @@ export const EXTRACT_TOOL_SCHEMA = {
       enum: ['selector', 'tables', 'metadata', 'schema', 'structured', 'brand'],
       description:
         'selector | tables | metadata | schema (LLM-sourced fields verified against source; hallucinated values returned as null) | structured | brand (logo/favicon/colors/fonts/social_links with provenance; favicons never promote to logo_url)',
+    },
+    execution_mode: {
+      type: 'string',
+      enum: ['stealth'],
+      description: 'Full browser rendering for URL extraction; bypasses cache and standard routing.',
     },
     css_selector: {
       type: 'string',
@@ -497,6 +511,10 @@ export const AGENT_TOOL_SCHEMA = {
       type: 'boolean',
       description: 'Send progress notifications as each step completes',
     },
+    force_refresh: {
+      type: 'boolean',
+      description: 'Bypass the source-gathering cache: fetch every page live instead of serving eligible url_cache rows.',
+    },
     max_tokens_out: {
       type: 'number',
       description: "Token-budget cap on total output. Uses cl100k-base BPE; non-OpenAI tokenizer counts may drift ~5-15%. When both max_tokens_out and max_chars are set, max_tokens_out wins.",
@@ -514,19 +532,27 @@ export const AGENT_TOOL_SCHEMA = {
   required: ['prompt'],
 };
 
-// `old` / `new` are unconstrained objects so the wire shape can carry any of
-// the accepted side keys; the handler validates the required combination.
 export const DIFF_TOOL_SCHEMA = {
   type: 'object' as const,
   properties: {
     old: {
       type: 'object',
-      description: 'Left-hand side of the diff. Requires one of { url, markdown, content_hash }.',
+      description: 'Left side. Precedence: markdown, content_hash, then cached url.',
+      properties: {
+        url: { type: 'string', description: 'Cached page URL; never fetched for the old side.' },
+        markdown: { type: 'string', description: 'Inline markdown; highest precedence.' },
+        content_hash: { type: 'string', description: 'SHA-256 hex of the full cached markdown.' },
+      },
       additionalProperties: true,
     },
     new: {
       type: 'object',
-      description: 'Right-hand side of the diff. Requires one of { url, markdown }.',
+      description: 'Right side. May fetch a URL live when required.',
+      properties: {
+        url: { type: 'string', description: 'Cached URL; fetched live on a miss or when matching old.url.' },
+        markdown: { type: 'string', description: 'Inline markdown; highest precedence.' },
+        content_hash: { type: 'string', description: 'SHA-256 hex of the full cached markdown.' },
+      },
       additionalProperties: true,
     },
     output: {

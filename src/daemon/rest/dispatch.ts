@@ -209,8 +209,20 @@ async function dispatchAgent(input: AgentInput, ctx: DispatchContext): Promise<D
   return { status: 200, body: r.data };
 }
 
-async function dispatchDiff(input: DiffInput, _ctx: DispatchContext): Promise<DispatchResult> {
-  const r = await handleDiff(input);
+async function dispatchDiff(input: DiffInput, ctx: DispatchContext): Promise<DispatchResult> {
+  // fork: the new side may be fetched live, so check the URL it would fetch. This
+  // mirrors handleDiff: an omitted `new` fetches old.url whatever else `old` holds,
+  // and only string markdown or a hash keeps new.url from being used.
+  const target = input.new === undefined
+    ? input.old?.url
+    : typeof input.new?.markdown === 'string' || input.new?.content_hash !== undefined
+      ? undefined
+      : input.new?.url;
+  if (target !== undefined) {
+    const refused = await guardUrlField(target, ctx);
+    if (refused) return refused;
+  }
+  const r = await handleDiff(input, ctx.subsystems.router);
   if (!r.ok) return stageFailure(r);
   return { status: 200, body: r.data };
 }
