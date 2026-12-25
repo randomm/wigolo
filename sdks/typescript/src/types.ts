@@ -185,6 +185,7 @@ export interface ExtractRequest {
   url?: string;
   html?: string;
   mode?: string;
+  execution_mode?: 'stealth';
   css_selector?: string;
   multiple?: boolean;
   schema?: Json;

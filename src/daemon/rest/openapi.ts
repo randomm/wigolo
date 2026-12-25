@@ -58,6 +58,8 @@ const RESPONSE_FIELDS: Record<ToolName, Record<string, string>> = {
     url: 'string', title: 'string', markdown: 'string', metadata: 'object', links: 'array',
     images: 'array', cached: 'boolean', fetch_method: 'string', http_status: 'number',
     site_data: 'object', evidence: 'array', response_time_ms: 'number', error: 'string',
+    // fork: resumable windows and include_link_text
+    total_chars: 'number', next_start_index: 'number', content_hash: 'string', link_details: 'array',
   },
   crawl: {
     pages: 'array', total_found: 'number', crawled: 'number', links: 'array',

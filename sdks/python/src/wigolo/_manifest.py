@@ -176,6 +176,7 @@ MANIFEST: dict[str, ToolSpec] = {
             "url",
             "html",
             "mode",
+            "execution_mode",
             "css_selector",
             "multiple",
             "schema",

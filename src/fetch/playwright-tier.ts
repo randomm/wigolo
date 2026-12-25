@@ -147,10 +147,11 @@ async function fetchPage(url: string, opts: { timeoutMs?: number; signal?: Abort
     if (opts.signal?.aborted) throw opts.signal.reason;
     const settle = await settlePage(page, { budgetMs: Math.min(overall, POST_GOTO_CAP_MS), signal: opts.signal, url });
     if (opts.signal?.aborted) throw opts.signal.reason;
-    const landed = page.url();
-    if (landed !== url) await assertAllowedTarget(landed, 'redirect target');
     const html = await page.content();
     const text = await page.evaluate(() => document.body?.innerText ?? '');
+    // After the capture, so a script cannot navigate between the check and the read.
+    const landed = page.url();
+    if (landed !== url) await assertAllowedTarget(landed, 'redirect target');
     return { html, text, completeness: settle.completeness };
   } finally {
     opts.signal?.removeEventListener('abort', onAbort);
