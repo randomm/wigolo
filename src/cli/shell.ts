@@ -5,8 +5,9 @@ import { BrowserPool } from '../fetch/browser-pool.js';
 import { httpFetch } from '../fetch/http-client.js';
 import { initDatabase, closeDatabase } from '../cache/db.js';
 import { SearxngClient } from '../search/searxng.js';
-import { DuckDuckGoEngine } from '../search/engines/duckduckgo.js';
-import { BingEngine } from '../search/engines/bing.js';
+import { buildDirectEnginePool } from '../search/engine-pool.js';
+import { loadPluginsIntoRuntime } from '../plugins/runtime.js';
+import { PluginRegistry } from '../plugins/registry.js';
 import { resolveSearchBackend, getBootstrapState } from '../searxng/bootstrap.js';
 import { searxngConfigured, searxngBackendAvailable } from '../searxng/enabled.js';
 import { SearxngProcess } from '../searxng/process.js';
@@ -33,10 +34,10 @@ export async function runShell(args: string[]): Promise<number> {
   const router = new SmartRouter(httpClient, browserPool);
   const backendStatus = new BackendStatus();
 
-  const searchEngines: SearchEngine[] = [
-    new BingEngine(),
-    new DuckDuckGoEngine(),
-  ];
+  // fork: the same direct pool (retry, pacing, breaker, plugins) as the server and
+  // the one-shot CLI. Plugins load first so their engines are in it.
+  await loadPluginsIntoRuntime(new PluginRegistry());
+  const searchEngines: SearchEngine[] = buildDirectEnginePool('shell');
   // Operator opt-out applies to the shell pool too (fork issue #26).
   searchEngines.splice(0, searchEngines.length, ...filterDisabledEngineList(searchEngines, 'cli'));
 

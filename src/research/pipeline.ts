@@ -14,6 +14,7 @@ import { getExtractProvider } from '../providers/extract-provider.js';
 import { truncateSmartly } from '../search/truncate.js';
 import { lookupEnrichmentCache } from '../search/enrich-cache.js';
 import { hasTemporalIntent } from '../search/core/recency-boost.js';
+import { pickLiveEngines } from '../search/engine-pool.js';
 import { cacheContent } from '../cache/store.js';
 import { getEmbeddingService } from '../embedding/embed.js';
 import { checkSamplingSupport, type SamplingCapableServer } from '../search/sampling.js';
@@ -100,7 +101,8 @@ export async function runResearchPipeline(
     // longer wedges the whole research call — the per-query timer aborts
     // it and the rest of the fan-out keeps going. Engine cap when
     // sub-queries are many preserves the multi-query.ts invariant.
-    const effEngines = subQueries.length >= 3 && engines.length > 2 ? engines.slice(0, 2) : engines;
+    // fork: the two kept engines are the live ones first; a resting engine only takes a slot when no other is live.
+    const effEngines = subQueries.length >= 3 && engines.length > 2 ? pickLiveEngines(engines, 2) : engines;
     const perEngineMaxResults = Math.ceil(maxSources / subQueries.length) * 2;
 
     const branchResults = await exploreInParallel(

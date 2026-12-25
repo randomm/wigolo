@@ -40,6 +40,7 @@ export type DiffNew = { url: string } | { markdown: string };
 
 export interface SearchRequest {
   query: string | string[];
+  objective?: string;
   max_results?: number;
   read?: number;
   max_fetches?: number;
@@ -240,6 +241,7 @@ export interface ResearchRequest {
   max_tokens_out?: number;
   include_full_markdown?: boolean;
   citation_format?: CitationFormat;
+  force_refresh?: boolean;
 }
 
 export type ResearchResponse = WithExtras<{
@@ -265,6 +267,8 @@ export interface AgentRequest {
   max_time_ms?: number;
   /** Accepted by the schema but INERT over this transport (no notification channel). */
   stream?: boolean;
+  /** Bypass the source-gathering cache: fetch every page live. */
+  force_refresh?: boolean;
   max_tokens_out?: number;
   include_full_markdown?: boolean;
   citation_format?: CitationFormat;

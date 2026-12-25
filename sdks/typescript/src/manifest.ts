@@ -10,6 +10,7 @@ export const manifest = {
     required: ['query'],
     params: [
       'query',
+      'objective',
       'max_results',
       'read',
       'max_fetches',
@@ -206,6 +207,7 @@ export const manifest = {
       'max_tokens_out',
       'include_full_markdown',
       'citation_format',
+      'force_refresh',
     ],
     responseKeys: [
       'report',
@@ -231,6 +233,7 @@ export const manifest = {
       'max_pages',
       'max_time_ms',
       'stream',
+      'force_refresh',
       'max_tokens_out',
       'include_full_markdown',
       'citation_format',

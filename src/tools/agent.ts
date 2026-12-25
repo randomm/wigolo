@@ -57,6 +57,10 @@ export async function handleAgent(
       }
     }
 
+    if (input.force_refresh !== undefined && typeof input.force_refresh !== 'boolean') {
+      return invalidInput('force_refresh must be a boolean');
+    }
+
     if (input.urls && input.urls.length > 0) {
       for (const url of input.urls) {
         try {

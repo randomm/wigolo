@@ -109,6 +109,7 @@ class AsyncClient:
         self,
         *,
         query: Union[str, list[str]],
+        objective: Optional[str] = None,
         max_results: Optional[int] = None,
         read: Optional[int] = None,
         max_fetches: Optional[int] = None,
@@ -143,6 +144,7 @@ class AsyncClient:
         return await self._run(
             "search",
             query=query,
+            objective=objective,
             max_results=max_results,
             read=read,
             max_fetches=max_fetches,
@@ -356,6 +358,7 @@ class AsyncClient:
         max_tokens_out: Optional[int] = None,
         include_full_markdown: Optional[bool] = None,
         citation_format: Optional[str] = None,
+        force_refresh: Optional[bool] = None,
         timeout: Optional[float] = None,
     ) -> Any:
         """Multi-step research. ``stream`` has no effect over this transport."""
@@ -371,6 +374,7 @@ class AsyncClient:
             max_tokens_out=max_tokens_out,
             include_full_markdown=include_full_markdown,
             citation_format=citation_format,
+            force_refresh=force_refresh,
             timeout=timeout,
         )
 
@@ -383,6 +387,7 @@ class AsyncClient:
         max_pages: Optional[int] = None,
         max_time_ms: Optional[int] = None,
         stream: Optional[bool] = None,
+        force_refresh: Optional[bool] = None,
         max_tokens_out: Optional[int] = None,
         include_full_markdown: Optional[bool] = None,
         citation_format: Optional[str] = None,
@@ -397,6 +402,7 @@ class AsyncClient:
             max_pages=max_pages,
             max_time_ms=max_time_ms,
             stream=stream,
+            force_refresh=force_refresh,
             max_tokens_out=max_tokens_out,
             include_full_markdown=include_full_markdown,
             citation_format=citation_format,

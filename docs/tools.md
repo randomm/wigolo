@@ -200,6 +200,9 @@ Autonomous data gathering: plans queries and URLs from a natural-language prompt
 | `max_pages` | number | Default 10, max 100. |
 | `max_time_ms` | number | Default 60000. |
 | `stream` | boolean | Per-step progress notifications (MCP transport only). |
+| `force_refresh` | boolean | Bypass the source-gathering cache: fetch every page live. |
+
+`force_refresh` works as on `research`: a page already in the local knowledge cache is served from disk unless it is set. Temporal prompts ("latest", versions, news) only accept a row inside `WIGOLO_ENRICH_TEMPORAL_MAX_AGE_MIN`; evergreen prompts accept a stale-within-grace row, flagged `content_stale`. A schema request never takes a cached row without raw HTML; that page is fetched live. Sources served from cache carry `content_cached` / `content_cached_at` / (when evergreen-stale) `content_stale`.
 
 Response: `result` (structured data in schema mode, synthesized text otherwise), `sources` (what was fetched, with per-source status), `steps` (the full plan/execute/synthesize log), and an explicit `warning` when the schema couldn't be honored or fetches failed — partial results are labeled, not disguised.
 
