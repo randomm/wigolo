@@ -186,9 +186,14 @@ const LINK_TARGET = String.raw`\(\s*` + LINK_DEST + LINK_TAIL;
 const INNER_IMAGE = String.raw`!\[[^\]]*\]\(\s*(?:<` + ANGLE_DEST + String.raw`>|(?![<\s])` + BARE_DEST + ')' + LINK_TAIL;
 const LINK_TEXT = String.raw`\[(?:` + INNER_IMAGE + String.raw`|[^\][!]|!(?!\[))*\]`;
 
+// Drop backslash escapes before ASCII punctuation.
+function unescapeBackslashes(raw: string): string {
+  return raw.replace(/\\([!-/:-@[-`{-~])/g, '$1');
+}
+
 // Drop backslash escapes, and the tabs and line breaks a URL parser ignores.
 function unescapeDestination(raw: string): string {
-  return raw.replace(/\\([!-/:-@[-`{-~])/g, '$1').replace(/[\t\r\n]/g, '');
+  return unescapeBackslashes(raw).replace(/[\t\r\n]/g, '');
 }
 
 function linkDestination(match: RegExpExecArray): string {
@@ -219,6 +224,62 @@ export function extractLinksAndImages(markdown: string): { links: string[]; imag
   }
 
   return { links: Array.from(links), images: Array.from(images) };
+}
+
+// fork: include_link_text. An image inside link text (`[![alt](src)](href)`)
+// contributes its alt text; the rest of the link text is kept as written.
+const IMAGE_IN_LINK_TEXT = String.raw`!\[([^\]]*)\]\(\s*(?:<${ANGLE_DEST}>|(?![<\s])${BARE_DEST})${LINK_TAIL}`;
+const LINK_TEXT_MAX_CHARS = 200;
+
+export interface LinkDetail {
+  url: string;
+  text: string;
+  section?: string;
+}
+
+// fork: one entry per URL extractLinksAndImages returns, in the same order.
+// Text is the first non-empty link text for the URL, with whitespace collapsed
+// and capped. `section` is the nearest heading before that link; headings
+// inside fenced code blocks do not count.
+export function extractLinkDetails(markdown: string): LinkDetail[] {
+  const lines = markdown.split('\n');
+  const offsets = lineStartCharOffsets(lines);
+  const headings: Array<{ offset: number; text: string }> = [];
+  let fence: string | null = null;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (fence !== null) {
+      const close = line.match(/^ {0,3}(`{3,}|~{3,})[ \t]*$/);
+      if (close && close[1][0] === fence[0] && close[1].length >= fence.length) fence = null;
+      continue;
+    }
+    const open = line.match(/^ {0,3}(`{3,}|~{3,})/);
+    if (open) {
+      fence = open[1];
+      continue;
+    }
+    const heading = line.match(/^#{1,6}\s+(.+)/);
+    if (heading) headings.push({ offset: offsets[i], text: heading[1].trim() });
+  }
+
+  const linkPattern = new RegExp(INNER_IMAGE + '|(?<!!)(' + LINK_TEXT + ')' + LINK_TARGET, 'g');
+  const imageInText = new RegExp(IMAGE_IN_LINK_TEXT, 'g');
+  const byUrl = new Map<string, LinkDetail>();
+  let cursor = -1;
+  let match: RegExpExecArray | null;
+  while ((match = linkPattern.exec(markdown)) !== null) {
+    const dest = unescapeDestination(match[2] ?? match[3] ?? '');
+    if (!dest) continue;
+    while (cursor + 1 < headings.length && headings[cursor + 1].offset <= match.index) cursor++;
+    const section = cursor >= 0 ? headings[cursor].text : undefined;
+    const raw = (match[1] ?? '').slice(1, -1).replace(imageInText, (_m, alt: string) => alt);
+    const text = unescapeBackslashes(raw).replace(/\s+/g, ' ').trim().slice(0, LINK_TEXT_MAX_CHARS);
+    const existing = byUrl.get(dest);
+    if (!existing || (!existing.text && text)) {
+      byUrl.set(dest, { url: dest, text, ...(section !== undefined ? { section } : {}) });
+    }
+  }
+  return Array.from(byUrl.values());
 }
 
 const DECORATIVE_URL_MARKERS = [

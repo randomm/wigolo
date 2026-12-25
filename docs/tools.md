@@ -75,6 +75,8 @@ Fetch one URL as clean markdown. Smart tiered routing: plain HTTP first, escalat
 | `url` | string | Required. |
 | `render_js` | enum | `auto` (default), `always`, `never`. |
 | `section` / `section_index` | string / number | Return only the section under a heading. |
+| `start_index` | integer | Resume a long page: character offset into the markdown (or section) to start from. Applies before every budget. Non-negative integer, else `invalid_input`. |
+| `include_link_text` | boolean | Also return `link_details`: each link's text (first non-empty, capped at 200 characters) and nearest preceding heading. `links` is unchanged. Default `false`. |
 | `max_content_chars` | number | Smart truncation at a paragraph boundary with a marker (preferred over `max_chars` hard slice). |
 | `use_auth` | boolean | Use your stored browser session (see [configuration](./configuration.md#fetch-and-browser-engine)). |
 | `actions` | array | Sequential browser actions before extraction: `click`, `type`, `wait`, `wait_for`, `scroll`, `screenshot`. Forces browser rendering. |
@@ -82,12 +84,19 @@ Fetch one URL as clean markdown. Smart tiered routing: plain HTTP first, escalat
 | `headers` | object | Extra request headers. |
 | `mode` | enum | `cache` (HTTP-only, stale ok), `default`, `stealth` (full browser render). |
 
-Response: `markdown`, `title`, page metadata, cache status, and content-change info against the cached copy. A challenge that doesn't clear is labeled `blocked_by_challenge` — an honest failure, never junk content (see [troubleshooting](./troubleshooting.md#blocked_by_challenge)).
+Response: `markdown`, `title`, page metadata, cache status, and content-change info against the cached copy. When the text is clipped or `start_index` is given, it also carries `total_chars` (length of the full markdown or section before windowing) and `next_start_index` (present only while text remains; pass it as the next `start_index`). Concatenating the windows reproduces the full markdown, with the `[... content truncated]` marker removed. `content_hash` is the hash of the full body on every window, so a change between windows is detectable. `include_link_text` adds `link_details`. A challenge that doesn't clear is labeled `blocked_by_challenge` — an honest failure, never junk content (see [troubleshooting](./troubleshooting.md#blocked_by_challenge)).
 
 ```json
 { "url": "https://nextjs.org/docs/app/building-your-application/caching",
   "section": "Data Cache", "max_content_chars": 4000 }
 ```
+
+Reading a long page in windows:
+
+```json
+{ "url": "https://example.com/long-report", "max_tokens_out": 2000, "start_index": 0 }
+```
+Then repeat with `start_index` set to the previous response's `next_start_index` until it is absent.
 
 ## crawl
 
