@@ -20,6 +20,7 @@ import { anySignal } from '../util/abort.js';
 import { shutdownSignal } from '../util/shutdown.js';
 import { guardFetchUrl, guardResolvedHost } from '../watch/ssrf.js';
 import { readCapped } from './read-capped.js';
+import { shouldStripCredentialsOnRedirect, stripCredentialHeaders } from './redirect-headers.js';
 import { egressMode, egressMisconfiguredMessage } from './egress-proxy.js'; // fork: egress-proxy-ssrf
 
 const log = createLogger('fetch');
@@ -154,30 +155,6 @@ export async function loadBackend(): Promise<LoadedTlsBackend> {
     }
   })();
   return _backendPromise;
-}
-
-/** Host-equality of two URLs; malformed inputs are treated as different hosts. */
-function sameHost(a: string, b: string): boolean {
-  try {
-    return new URL(a).hostname === new URL(b).hostname;
-  } catch {
-    return false;
-  }
-}
-
-/** A copy of `headers` with any Cookie entry removed (case-insensitive), or the
- *  original reference when there is nothing to strip. */
-function stripCookieHeader(
-  headers: Record<string, string> | undefined,
-): Record<string, string> | undefined {
-  if (!headers) return headers;
-  const out: Record<string, string> = {};
-  let stripped = false;
-  for (const [k, v] of Object.entries(headers)) {
-    if (k.toLowerCase() === 'cookie') { stripped = true; continue; }
-    out[k] = v;
-  }
-  return stripped ? out : headers;
 }
 
 export function headersToRecord(h: WreqHeaders | undefined): Record<string, string> {
@@ -327,6 +304,9 @@ export async function tlsFetch(url: string, options: TlsFetchOptions = {}): Prom
     const egress = egressMode();
     if (egress.kind === 'misconfigured') throw new Error(egressMisconfiguredMessage(egress));
     let current = url;
+    // Once a redirect strips credentials, later hops reuse the filtered set. Each
+    // profile attempt starts over at the caller's URL, so it starts unfiltered.
+    let hopHeaders = options.headers;
     const seen = new Set<string>();
     for (let hop = 0; hop <= maxHops; hop++) {
       if (seen.has(current)) throw new Error(`redirect loop at ${current}`);
@@ -348,11 +328,6 @@ export async function tlsFetch(url: string, options: TlsFetchOptions = {}): Prom
           }
         }
       }
-      // Never carry a Cookie across a cross-host redirect hop — a reused,
-      // host-scoped anti-bot clearance must not leak to a different origin.
-      const hopHeaders = sameHost(url, current)
-        ? options.headers
-        : stripCookieHeader(options.headers);
       const resp = await backend.fetch(current, {
         headers: hopHeaders,
         browser,
@@ -370,11 +345,15 @@ export async function tlsFetch(url: string, options: TlsFetchOptions = {}): Prom
       if (resp.status >= 300 && resp.status < 400) {
         const loc = headersToRecord(resp.headers)['location'];
         if (!loc) return resp;
-        current = new URL(loc, current).toString();
-        const guard = guardFetchUrl(current, 'redirect location', { allowPrivate });
+        const next = new URL(loc, current).toString();
+        const guard = guardFetchUrl(next, 'redirect location', { allowPrivate });
         if (!guard.ok) {
           throw new Error(`Redirect blocked: ${guard.reason}. ${guard.hint}`);
         }
+        if (shouldStripCredentialsOnRedirect(current, next)) {
+          hopHeaders = stripCredentialHeaders(hopHeaders);
+        }
+        current = next;
         continue;
       }
       return resp;
