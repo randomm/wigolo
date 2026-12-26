@@ -11,6 +11,11 @@
  * tier connects directly), the request goes out as a plain fetch, still naming
  * the engine's profile in its User-Agent, and the engine's transport is
  * recorded as degraded for engine telemetry.
+ *
+ * fork: egress-proxy-ssrf — under egress delegation the session itself is minted
+ * on the operator's proxy, so the engine keeps its browser identity and every
+ * hop, warm-up and redirects included, still goes through that proxy. So does
+ * the plain fallback, and a misconfigured delegation refuses every request.
  */
 
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -18,6 +23,7 @@ import { getConfig } from '../config.js';
 import { createLogger } from '../logger.js';
 import { anySignal } from '../util/abort.js';
 import { shutdownSignal } from '../util/shutdown.js';
+import { egressFetchInit, egressMisconfiguredMessage, egressMode, proxyRefusal } from './egress-proxy.js'; // fork: egress-proxy-ssrf
 import { shouldProxyHop } from './proxy-dispatcher.js';
 import { readCapped, type CappableResponse } from './read-capped.js';
 import { TlsTierUnavailableError, headersToRecord, loadBackend, type WreqSession } from './tls-tier.js';
@@ -204,6 +210,17 @@ function neutralHeaders(...sets: Array<Record<string, string> | undefined>): Rec
   return out;
 }
 
+/** fork: egress-proxy-ssrf — the proxy a session is minted on; undefined outside delegation. */
+function delegatedProxy(): string | undefined {
+  const egress = egressMode();
+  return egress.kind === 'delegated' ? egress.proxyUrl : undefined;
+}
+
+/** A proxy applies to this URL and the session cannot carry it, so the request must go out plain. */
+function mustGoPlain(url: string): boolean {
+  return delegatedProxy() === undefined && shouldProxyHop(url);
+}
+
 export class EngineSession {
   private live: Promise<LiveSession> | null = null;
   private readonly fallbackUserAgent: string;
@@ -221,12 +238,14 @@ export class EngineSession {
   }
 
   async fetch(url: string, req: EngineSessionRequest = {}): Promise<EngineSessionResponse> {
+    const egress = egressMode(); // fork: egress-proxy-ssrf — a broken delegation must not go direct
+    if (egress.kind === 'misconfigured') throw new Error(egressMisconfiguredMessage(egress));
     const headers = neutralHeaders(this.opts.headers, req.headers);
     const timeout = AbortSignal.timeout(req.timeoutMs ?? getConfig().fetchTimeoutMs);
     const combined = req.signal ? anySignal([req.signal, timeout]) : { signal: timeout, cleanup: () => {} };
     try {
       const init = { method: req.method ?? 'GET', body: req.body, headers, signal: combined.signal };
-      if (shouldProxyHop(url)) return await this.plainFetch(url, init);
+      if (mustGoPlain(url)) return await this.plainFetch(url, init);
       let current: { live: LiveSession; token: object };
       try {
         current = await raceAbort(this.current(combined.signal), combined.signal);
@@ -254,13 +273,14 @@ export class EngineSession {
 
   /**
    * Mint the session and make its warm-up visit now, so the first request
-   * finds it ready. Sends nothing when the tier is unavailable or a proxy would
-   * carry the engine: the requests then go out plain, with no session to warm.
+   * finds it ready. Sends nothing when the tier is unavailable or a proxy the
+   * session cannot use would carry the engine: the requests then go out plain, with no session to warm.
    * Never throws; true when a session is ready.
    */
   async warm(): Promise<boolean> {
     const { warmupUrl } = this.opts;
-    if (!warmupUrl || shouldProxyHop(warmupUrl)) return false;
+    if (egressMode().kind === 'misconfigured') return false; // fork: egress-proxy-ssrf
+    if (!warmupUrl || mustGoPlain(warmupUrl)) return false;
     try {
       await this.current(shutdownSignal());
       return true;
@@ -340,7 +360,15 @@ export class EngineSession {
     if (!backend.createSession) {
       throw new TlsTierUnavailableError(new Error('wreq-js: no createSession export'));
     }
-    const session = await backend.createSession({ browser: this.opts.browser, os: this.opts.os });
+    const proxy = delegatedProxy(); // fork: egress-proxy-ssrf — explicit, so NO_PROXY never sends a hop direct
+    let session: WreqSession;
+    try {
+      session = await backend.createSession({ browser: this.opts.browser, os: this.opts.os, ...(proxy ? { proxy } : {}) });
+    } catch (err) {
+      // The native message may quote the proxy URL, credentials included; it is dropped, cause too.
+      if (proxy) throw new Error('could not open an engine session through the egress proxy');
+      throw err;
+    }
     const now = Date.now();
     const live = { session, createdAt: now, lastUsedAt: now };
     if (this.opts.warmupUrl) {
@@ -368,7 +396,10 @@ export class EngineSession {
       log.warn('engine session tier unavailable or proxied; using a plain request', { engine: this.opts.engine });
     }
     recordTransport(this.opts.engine, 'degraded');
-    const resp = await fetch(url, { ...init, headers: { ...headers, 'User-Agent': this.fallbackUserAgent } });
+    const egress = egressMode(); // fork: egress-proxy-ssrf — explicit dispatcher, NO_PROXY never applies
+    const resp = await fetch(url, { ...init, headers: { ...headers, 'User-Agent': this.fallbackUserAgent }, ...egressFetchInit(egress) });
+    const refusal = egress.kind === 'delegated' ? proxyRefusal(resp, resp.url || url) : null;
+    if (refusal) throw new Error(`egress proxy refused ${new URL(resp.url || url).host} (${refusal.detail})`);
     const out: Record<string, string> = {};
     resp.headers.forEach((v, k) => {
       out[k] = v;

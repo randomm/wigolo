@@ -19,11 +19,14 @@ export function makeFakeBackend(
 ) {
   const calls: FakeCall[] = [];
   const created: Array<{ browser?: string; os?: string }> = [];
+  /** The proxy each session was minted with, in mint order (fork: egress-proxy-ssrf). */
+  const proxies: Array<string | undefined> = [];
   const closed: number[] = [];
   let sessionCount = 0;
-  const createSession = vi.fn(async (opts: { browser?: string; os?: string }) => {
+  const createSession = vi.fn(async (opts: { browser?: string; os?: string; proxy?: string }) => {
     const sessionNo = ++sessionCount;
     created.push({ browser: opts.browser, os: opts.os });
+    proxies.push(opts.proxy);
     const jar = new Map<string, string>();
     return {
       fetch: async (url: string, init?: { headers?: Record<string, string>; method?: string; body?: string }) => {
@@ -51,5 +54,5 @@ export function makeFakeBackend(
   const fetchFn = vi.fn(async () => {
     throw new Error('the sessionless tier fetch must not be used for engine sessions');
   });
-  return { backend: { fetch: fetchFn, createSession }, createSession, calls, created, closed };
+  return { backend: { fetch: fetchFn, createSession }, createSession, calls, created, proxies, closed };
 }
