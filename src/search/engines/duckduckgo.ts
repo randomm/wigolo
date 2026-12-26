@@ -79,9 +79,9 @@ export class DuckDuckGoEngine implements SearchEngine {
 
     // 202 is DuckDuckGo's challenge page, not a result page.
     // fork: egress-proxy-ssrf — the no-script form POST only answers when the connection
-    // reads as a browser, which is the TLS-impersonating session tier; EngineSession skips
-    // that tier whenever a proxy carries the engine, and DDG challenges the plain POST every
-    // time. The plain lite GET with the same fields is what answered behind the squid for the
+    // reads as a browser, which is the TLS-impersonating session tier; EngineSession
+    // carries that tier through a delegated proxy, but goes out plain when the tier is missing or
+    // any other proxy applies, and DDG often challenges the plain POST. The plain lite GET with the same fields is what answered behind the squid for the
     // whole pre-0.3.6 line, so a challenged POST retries exactly once as a GET before the
     // challenge stands. Only 202 triggers it: a captcha page or error status rests directly,
     // as measured.

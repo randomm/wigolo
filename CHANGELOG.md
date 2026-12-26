@@ -20,6 +20,7 @@
 - **fork** Searches still running when `research` reaches its time limit are cancelled, and the last-resort browser search no longer runs past the search deadline.
 
 ### Fixed
+- **fork** With `WIGOLO_EGRESS_PROXY_ENFORCES_SSRF=1`, search engines keep their browser session behind the proxy. They used to drop to a plain request there, which DuckDuckGo often answers with a challenge, resting the engine for ten minutes.
 - **fork** Search-result link validation checks every address, including each redirect, against the private-network guard and uses the configured egress proxy.
 - **fork** `extract` with `execution_mode: "stealth"` now checks the address before it opens a browser. It could open `file://` URLs and private hosts. The stealth browser also refuses a page that redirected to one.
 - **fork** `crawl` checks every address a sitemap or link names, not only the seed, and stops at two levels of nested sitemap indexes. A sitemap index that listed itself made `strategy: "auto"` run forever.

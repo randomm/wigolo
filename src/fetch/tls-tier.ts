@@ -87,7 +87,11 @@ export interface WreqSession {
   close(): Promise<void>;
 }
 
-export type WreqCreateSession = (options: { browser?: string; os?: string }) => Promise<WreqSession>;
+export type WreqCreateSession = (options: {
+  browser?: string;
+  os?: string;
+  proxy?: string; // fork: egress-proxy-ssrf — never logged (may carry credentials)
+}) => Promise<WreqSession>;
 
 interface LoadedTlsBackend {
   fetch: WreqFetch;
