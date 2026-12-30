@@ -14,7 +14,7 @@ import {
   type Vertical,
 } from './intent-router.js';
 import {
-  healthyOutcome,
+  directPoolHealthy,
   renewOffQuerySession,
   runEnginesParallel,
   SEARCH_ENGINE_DEADLINE_MS,
@@ -617,7 +617,9 @@ async function runBatch(input: OrchestratorInput, opts: RunV1SearchOptions): Pro
     // As applyFreshnessWindow does, the date window gives way when it would drop every result.
     const answers = settled.map(checkAnswer);
     const count = keptCount(applyCallerFilters(answers)) || keptCount(applyCallerFilters(answers, false));
-    const wanted = count < requestedMax ? [...broadEntries] : [];
+    // fork: upstream asks again below the requested count, which doubled the load
+    // of nearly every site search on engines that block bursts.
+    const wanted = count < starvationFloor ? [...broadEntries] : [];
     // A topic pool with nothing at all is left to the fallback to general below.
     if (count > 0 && count < starvationFloor) wanted.push(...generalEntries);
     return wanted;
@@ -872,8 +874,7 @@ async function runBatch(input: OrchestratorInput, opts: RunV1SearchOptions): Pro
   // is shared by every search in a process, so a burst paces every engine out.
   // The lane's set goes through the same off-topic check.
   const allDirectRefused = (priorDirect.length > 0 || allOutcomes.length > 0)
-    && !priorDirect.some(healthyOutcome)
-    && !allOutcomes.some(healthyOutcome);
+    && !directPoolHealthy([...priorDirect, ...allOutcomes]);
   // fork: the lane waits at most what is left of the whole search, and does not
   // start when less than MIN_WAVE_MS is left (it is then not used, not failed).
   const laneBudgetMs = () => input.totalDeadlineAt === undefined

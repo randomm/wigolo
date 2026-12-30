@@ -139,20 +139,22 @@ export interface StageFailure {
   stage: string;
 }
 
+/** True when the page or its site failed, not the call or this server. The
+ * stealth browser has its own code for a page it could not load. */
+export function isUpstreamFetchFailure(f: Pick<StageFailure, 'error' | 'stage'>): boolean {
+  return f.stage === 'fetch' &&
+    (FETCH_UPSTREAM_REASONS.has(f.error) || HTTP_STATUS_CODE.test(f.error) || f.error === 'playwright_fetch_failed');
+}
+
 /**
  * Map a StageResult failure to an HTTP status. Conservative + table-driven:
  * 503 for known unavailability, 502 for fetch-stage upstream failures, 400 for
  * the explicit semantic-validation allowlist, else 500. Keyed on the machine
  * code (`error`), never a substring scan of the `error_reason` sentence.
  */
-/** True when the page or its site failed, not the call or this server. */
-export function isUpstreamFetchFailure(f: Pick<StageFailure, 'error' | 'stage'>): boolean {
-  return f.stage === 'fetch' && (FETCH_UPSTREAM_REASONS.has(f.error) || HTTP_STATUS_CODE.test(f.error));
-}
-
 export function statusForStageResult(f: StageFailure): number {
   if (UNAVAILABILITY_REASONS.has(f.error)) return 503;
-  if (isUpstreamFetchFailure(f)) return 502;
+  if (f.stage === 'fetch' && (FETCH_UPSTREAM_REASONS.has(f.error) || HTTP_STATUS_CODE.test(f.error))) return 502;
   if (SEMANTIC_VALIDATION_REASONS.has(f.error)) return 400;
   return 500;
 }

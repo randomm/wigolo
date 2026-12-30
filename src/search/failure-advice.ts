@@ -13,20 +13,29 @@ function duration(ms: number): string {
   return ms < 90_000 ? `${Math.max(1, Math.ceil(ms / 1000))} s` : `${Math.round(ms / 60_000)} min`;
 }
 
-function describeEngines(data: SearchOutput): { lines: string[]; retryMs?: number } {
+function describeEngines(data: SearchOutput): { lines: string[]; retryMs?: number; blocked: boolean } {
   const lines: string[] = [];
+  let blocked = false;
   const waits: number[] = [];
   for (const t of data.engine_telemetry ?? []) {
     if (t.outcome !== 'skipped' || t.reason === 'not_needed') continue;
     const left = t.cooldown_remaining_ms ?? 0;
     if (left > 0) waits.push(left);
+    if (t.reason !== 'paced') blocked = true;
     const about = left > 0 ? ` (about ${duration(left)} left)` : '';
     lines.push(t.reason === 'paced'
       ? `${t.name} was held back to stay under its limit${about}`
       : `${t.name} ${(t.reason && BLOCKED[t.reason]) ?? 'is resting after repeated errors'}${about}`);
   }
-  for (const w of data.engine_warnings ?? []) lines.push(`${w.engine}: ${w.message ?? w.code}`);
-  return { lines, ...(waits.length > 0 ? { retryMs: Math.min(...waits) } : {}) };
+  for (const w of data.engine_warnings ?? []) {
+    if (w.code === 'off_query') {
+      lines.push(`${w.engine} only returned unrelated pages`);
+      continue;
+    }
+    if (w.code !== 'needs_key') blocked = true;
+    lines.push(`${w.engine}: ${w.message ?? w.code}`);
+  }
+  return { lines, blocked, ...(waits.length > 0 ? { retryMs: Math.min(...waits) } : {}) };
 }
 
 function onPath(url: string, target: string): boolean {
@@ -48,7 +57,7 @@ const join = (...parts: (string | undefined)[]): string => parts.filter(Boolean)
  * caller named. Anything else is returned as it came. */
 export function adviseSearch(
   data: SearchOutput,
-  filters: Pick<SearchInput, 'include_domains'>,
+  filters: Pick<SearchInput, 'include_domains' | 'exact_match' | 'from_date' | 'to_date' | 'time_range'>,
   paths: string[] = [],
 ): SearchOutput {
   if (data.results.length > 0) {
@@ -61,18 +70,24 @@ export function adviseSearch(
 
   const sites = filters.include_domains?.length ? filters.include_domains.join(' or ') : undefined;
   if (data.status !== 'failed') {
-    if (!sites) return data;
+    // A cache-only miss asked no engine, so it says nothing about the site.
+    if (!sites || data.ranking_path === 'cache') return data;
+    const also = [
+      filters.exact_match && 'exact_match',
+      (filters.from_date || filters.to_date || filters.time_range) && 'the date range',
+    ].filter(Boolean).join(' and ');
     return {
       ...data,
       warning: join(
-        `No results from ${sites}; pages from other sites were left out.`,
+        `No results from ${sites}${also && ` with ${also}`}; pages from other sites were left out.`,
         'Fetch a page on that site directly, use fewer words, or drop the site filter to search everywhere.',
         data.warning,
       ),
     };
   }
 
-  if (data.reason === 'off_query') {
+  const { lines, retryMs, blocked } = describeEngines(data);
+  if (data.reason === 'off_query' && !blocked) {
     return {
       ...data,
       next_step: join(
@@ -82,7 +97,6 @@ export function adviseSearch(
     };
   }
 
-  const { lines, retryMs } = describeEngines(data);
   const { status, reason, ...rest } = data;
   // Ahead of the telemetry, where a reader that skims still finds it.
   return {
@@ -91,7 +105,9 @@ export function adviseSearch(
     next_step: join(
       `The search could not be completed${sites ? ` for ${sites}` : ''}; this does not mean that nothing exists.`,
       lines.length > 0 ? `Engines: ${lines.join('; ')}.` : undefined,
-      'Rewording the query is unlikely to help while engines are blocked.',
+      blocked
+        ? 'Rewording the query is unlikely to help while engines are blocked.'
+        : 'More specific words (names, versions, error text) may help.',
       `Fetch a likely page directly (official site, docs, repository)${retryMs !== undefined ? `, or search again in about ${duration(retryMs)}` : ', or search again in a few minutes'}.`,
     ),
     ...(retryMs !== undefined ? { retry_after_seconds: Math.ceil(retryMs / 1000) } : {}),

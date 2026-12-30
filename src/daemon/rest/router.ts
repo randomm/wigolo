@@ -208,6 +208,7 @@ export class RestRouter {
   ): Promise<void> {
     const gone = new AbortController();
     const onClose = (): void => gone.abort();
+    if (res.destroyed) return;
     res.once('close', onClose);
     const acquired = await this.slots.acquire(queueWaitMs(), gone.signal);
     res.off('close', onClose);

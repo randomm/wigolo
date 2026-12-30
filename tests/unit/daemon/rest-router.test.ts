@@ -256,6 +256,15 @@ describe('RestRouter — concurrency', () => {
     delete process.env.WIGOLO_SERVE_MAX_CONCURRENCY;
   });
 
+  it('a client that has already left takes no slot', async () => {
+    const router = loopbackRouter();
+    vi.mocked(dispatchTool).mockClear();
+    const gone = makeRes();
+    (gone.res as unknown as { destroyed: boolean }).destroyed = true;
+    await router.handle(makeReq({ url: '/v1/fetch', body: JSON.stringify({ url: 'https://example.com' }) }), gone.res);
+    expect(vi.mocked(dispatchTool)).not.toHaveBeenCalled();
+  });
+
   it('over-cap concurrent requests → 429 with Retry-After once the wait runs out', async () => {
     process.env.WIGOLO_SERVE_MAX_CONCURRENCY = '1';
     process.env.WIGOLO_SERVE_QUEUE_WAIT_MS = '10';

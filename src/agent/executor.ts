@@ -7,6 +7,7 @@ import { rankAgentSearchResults } from './rank.js';
 import { getConfig } from '../config.js';
 import { lookupEnrichmentCache } from '../search/enrich-cache.js';
 import { hasTemporalIntent } from '../search/core/recency-boost.js';
+import { PACE_WAIT_MS } from '../search/core/engine-base.js';
 import { guardFetchUrl } from '../watch/ssrf.js';
 import type { AgentPlan } from './planner.js';
 import type { AgentSource, AgentStep, SearchEngine, RawSearchResult, RawFetchResult } from '../types.js';
@@ -265,8 +266,8 @@ async function executeSearches(
       if (Date.now() >= deadlineMs) return;
 
       try {
-        // fork: deadlineAt makes a paced search past the budget get skipped rather than delayed beyond it.
-        const results = await engine.search(query, { maxResults: 10, deadlineAt: deadlineMs });
+        // fork: deadlineAt skips a paced search with no slot soon, so it cannot use up the time meant for reading pages.
+        const results = await engine.search(query, { maxResults: 10, deadlineAt: Math.min(deadlineMs, Date.now() + PACE_WAIT_MS) });
         for (const r of results) {
           allRaw.push(r);
         }

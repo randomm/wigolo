@@ -14,6 +14,7 @@ import { getExtractProvider } from '../providers/extract-provider.js';
 import { truncateSmartly } from '../search/truncate.js';
 import { lookupEnrichmentCache } from '../search/enrich-cache.js';
 import { hasTemporalIntent } from '../search/core/recency-boost.js';
+import { PACE_WAIT_MS } from '../search/core/engine-base.js';
 import { pickLiveEngines } from '../search/engine-pool.js';
 import { cacheContent } from '../cache/store.js';
 import { getEmbeddingService } from '../embedding/embed.js';
@@ -116,6 +117,8 @@ export async function runResearchPipeline(
           excludeDomains: input.exclude_domains,
           // fork: a paced request still waiting for its slot is not sent once the branch budget ended.
           signal,
+          // fork: an engine with no slot soon is left out instead of holding the branch.
+          deadlineAt: Date.now() + PACE_WAIT_MS,
         };
 
         await Promise.allSettled(

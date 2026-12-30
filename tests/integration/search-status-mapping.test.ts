@@ -207,11 +207,27 @@ describe('site: typed into the query', () => {
   }, 30000);
 });
 
+describe('DuckDuckGo spacing inside one search', () => {
+  it('an engine that answered is not marked failed by its own skipped second ask', async () => {
+    const { wrapWithRetryAndBreaker, resetBreakers, registerEngineMinInterval } = await import('../../src/search/core/engine-base.js');
+    registerEngineMinInterval('spaced', 6_000);
+    resetBreakers();
+    const search = vi.fn().mockResolvedValue([]);
+    state.general = [answers('bing', []), { engine: wrapWithRetryAndBreaker({ name: 'spaced', search }) }];
+    const r = await viaMcp({ ...ARGS, query: `site:absent.test ${QUERY}` });
+    expect(search).toHaveBeenCalledTimes(1);
+    expect(r.body.status).toBe('empty');
+    expect(r.body.next_step).toBeUndefined();
+    expect(r.body.notice).toContain('No results from absent.test');
+  }, 30000);
+});
+
 describe('fetch failures → MCP tools/call isError', () => {
   it.each([
     [{ ok: false, error: 'http_404', error_reason: 'Upstream returned HTTP 404', stage: 'fetch' }, false],
     [{ ok: false, error: 'blocked_by_challenge', error_reason: 'blocked', stage: 'fetch' }, false],
     [{ ok: false, error: 'fetch_failed', error_reason: 'Request timed out', stage: 'fetch' }, false],
+    [{ ok: false, error: 'playwright_fetch_failed', error_reason: 'Timeout 30000ms exceeded', stage: 'fetch' }, false],
     [{ ok: false, error: 'invalid_url', error_reason: 'bad url', stage: 'fetch' }, true],
     [{ ok: false, error: 'browser_engine_unavailable', error_reason: 'no browser', stage: 'fetch' }, true],
   ])('%j → isError %s', async (result, isError) => {

@@ -729,13 +729,14 @@ describe('HybridSearchProvider', () => {
 describe('HybridSearchProvider fallback engines', () => {
   const engine = (name: string) => ({ name, search: vi.fn() });
   const engines = [engine('searxng'), engine('duckduckgo')];
+  let failure = 'google: access denied';
   const asked = async (input: SearchInput, pool = engines) => {
     let names: string[] = [];
     const sx: MockProvider = {
       name: 'searxng',
       search: vi.fn(async (_input: SearchInput, ctx: SearchContext) => {
         names = ctx.engines.map((e) => e.name);
-        ctx.engineFailures?.push({ engine: 'searxng', message: 'google: access denied' });
+        ctx.engineFailures?.push({ engine: 'searxng', message: failure });
         return fail('searxng(q): google: access denied');
       }),
     } as MockProvider;
@@ -760,5 +761,12 @@ describe('HybridSearchProvider fallback engines', () => {
     const { out } = await asked({ query: 'q' });
     expect(out.ok && out.data.status).toBe('failed');
     expect(out.ok && out.data.engine_warnings).toEqual([{ engine: 'searxng', code: 'error', message: 'google: access denied' }]);
+  });
+
+  it('gives a fallback failure the same stable codes as a core one', async () => {
+    failure = 'SearXNG returned 500';
+    const { out } = await asked({ query: 'q' });
+    expect(out.ok && out.data.engine_warnings?.[0].code).toBe('http_500');
+    failure = 'google: access denied';
   });
 });

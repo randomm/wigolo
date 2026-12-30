@@ -226,6 +226,15 @@ describe('include_domains — hard filter (C8)', () => {
     }
   });
 
+  it('does not ask again once the site gave three pages', async () => {
+    // fork: the second ask doubled the load on engines that block bursts.
+    const search = vi.fn(async () => ['one', 'two', 'three'].map((p) =>
+      makeResult('bing', `https://gnu.org/software/make/manual/${p}`, 'GNU make: recursive variable expansion')));
+    verticalState.general = [{ engine: { name: 'bing', search } }];
+    await runV1Search({ query: 'make recursive variable expansion', includeDomains: ['gnu.org'], maxResults: 10 });
+    expect(search).toHaveBeenCalledTimes(1);
+  });
+
   it('multiple include domains all act as a hard whitelist', async () => {
     verticalState.general = [
       makeEntry('bing', [

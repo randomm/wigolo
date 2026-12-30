@@ -166,6 +166,11 @@ export function readJsonBodyCapped(req: IncomingMessage, capBytes: number): Prom
       });
     });
     req.on('error', (err) => finish(() => reject(err)));
+    // fork: a client that left sends no 'end'. Unsettled, its slot would stay
+    // taken for good, which a wait in the queue makes far more likely.
+    const left = (): void => finish(() => reject(new Error('client closed the request')));
+    req.on('close', left);
+    if (req.destroyed) left();
   });
 }
 

@@ -227,21 +227,29 @@ describe('engine_telemetry (sub-ticket 3.13)', () => {
     const busy: SearchEngine = {
       name: 'mojeek',
       search: vi.fn(async (q: string) => {
-        if (q === 'q1') return [makeResult('mojeek', 'https://m.com/x')];
+        if (q === 'answered') return [makeResult('mojeek', 'https://m.com/x')];
         throw new ThrottledError('mojeek', 800);
       }),
     };
     verticalState.general = [makeEntry('bing', [makeResult('bing', 'https://a.com/x')]), { engine: busy }];
-    const provider = new CoreSearchProvider();
-    const out = await provider.search(
-      { query: ['q1', 'q2'], include_content: false },
-      { router: undefined as never, samplingServer: undefined as never, engines: [], backendStatus: undefined as never },
-    );
-    expect(out.ok).toBe(true);
-    if (!out.ok) return;
-    const ent = out.data.engine_telemetry!.find((e) => e.name === 'mojeek');
-    expect(ent).toMatchObject({ reason: 'paced', cooldown_remaining_ms: 800, result_count: 1 });
-    expect(out.data.engine_warnings).toEqual([]);
+    const row = async (query: string[]) => {
+      const out = await new CoreSearchProvider().search(
+        { query, include_content: false },
+        { router: undefined as never, samplingServer: undefined as never, engines: [], backendStatus: undefined as never },
+      );
+      if (!out.ok) throw new Error(out.error);
+      expect(out.data.engine_warnings).toEqual([]);
+      return out.data.engine_telemetry!.find((e) => e.name === 'mojeek');
+    };
+    expect(await row(['q1', 'q2'])).toMatchObject({ outcome: 'skipped', reason: 'paced', cooldown_remaining_ms: 800 });
+    // fork: once the engine answered, a request held back later does not undo it,
+    // whichever query came first.
+    for (const query of [['answered', 'q2'], ['q2', 'answered']]) {
+      const ent = await row(query);
+      expect(ent).toMatchObject({ outcome: 'ok', result_count: 1 });
+      expect(ent).not.toHaveProperty('reason');
+      expect(ent).not.toHaveProperty('cooldown_remaining_ms');
+    }
   });
 
   it('leaves a variant that reached no engine out of queries_executed', async () => {

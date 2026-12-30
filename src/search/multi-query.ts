@@ -3,7 +3,7 @@ import type { MergedSearchResult } from './dedup.js';
 import { latinOnly, markDispatch } from './bing-script.js';
 import { normalizeUrl } from '../cache/store.js';
 import { getConfig } from '../config.js';
-import { SEARCH_ENGINE_DEADLINE_MS } from './core/engine-base.js';
+import { PACE_WAIT_MS } from './core/engine-base.js';
 import { createLogger } from '../logger.js';
 
 const log = createLogger('search');
@@ -118,7 +118,7 @@ export async function fanOutSearch(
       const batch = tasks.slice(i, i + concurrency);
       // fork: a paced engine without a free slot in time is skipped. With no
       // deadline each queued request would hold the whole batch for its gap.
-      const batchOptions = { ...engineOptions, deadlineAt: Date.now() + SEARCH_ENGINE_DEADLINE_MS };
+      const batchOptions = { ...engineOptions, deadlineAt: Date.now() + PACE_WAIT_MS };
       const promises = batch.map(async ({ engine, query }) => {
         try {
           const results = await engine.search(query, batchOptions);

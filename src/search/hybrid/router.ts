@@ -15,6 +15,7 @@ import { buildStructuredFallback } from '../answer-synthesis.js';
 import { renderCitationsXml } from '../citations.js';
 import { canonicalResultUrl } from '../dedup.js';
 import { mergeResults } from './merge.js';
+import { classifyError } from '../core/engine-warnings.js';
 import { capMergedPageReads } from '../page-read.js';
 import { readObjectiveTargets, readsFollowObjective, restorePageReads } from '../objective-reads.js';
 import { searchReadOptions } from '../core/core-provider.js';
@@ -140,7 +141,7 @@ export class HybridSearchProvider implements SearchProvider {
       if (fallbackFailed && extra.size > 0) {
         data.engine_warnings = [
           ...(data.engine_warnings ?? []),
-          ...[...extra].map(([engine, message]) => ({ engine, code: 'error', message })),
+          ...[...extra].map(([engine, message]) => ({ engine, code: classifyError(message).code, message })),
         ];
       }
       return withSearchStatus(

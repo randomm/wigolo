@@ -43,6 +43,35 @@ describe('adviseSearch', () => {
     expect(out.retry_after_seconds).toBeUndefined();
   });
 
+  it('still names blocked engines when the few answers were off topic', () => {
+    const out = adviseSearch(failed({
+      reason: 'off_query',
+      engine_telemetry: [row('duckduckgo', { reason: 'challenge', cooldown_remaining_ms: 600_000 })],
+    }), {});
+    expect(out.next_step).toContain('duckduckgo is blocking us (about 10 min left)');
+    expect(out.next_step).not.toMatch(/more specific/i);
+    expect(out.retry_after_seconds).toBe(600);
+  });
+
+  it('does not call an engine blocked when it answered off topic', () => {
+    const out = adviseSearch(failed({
+      engine_warnings: [{ engine: 'bing', code: 'off_query', message: 'off_query: 10 results share too little with the query' }],
+    }), {});
+    expect(out.next_step).not.toMatch(/blocked/);
+    expect(out.next_step).toMatch(/more specific/i);
+  });
+
+  it('says nothing about a site when only the cache was asked', () => {
+    const data = { ...failed({ ranking_path: 'cache' as const, notice: 'cache miss' }), status: 'empty' as const, reason: 'no_results' as const };
+    expect(adviseSearch(data, { include_domains: ['a.com'] })).toBe(data);
+  });
+
+  it('names the other filters that may have emptied the set', () => {
+    const data = { ...failed({}), status: 'empty' as const, reason: 'no_results' as const };
+    expect(adviseSearch(data, { include_domains: ['a.com'], exact_match: true, from_date: '2026-01-01' }).warning)
+      .toContain('No results from a.com with exact_match and the date range');
+  });
+
   it('says which site had nothing, on an empty and on a failed search', () => {
     const empty = adviseSearch({ ...failed({}), status: 'empty', reason: 'no_results' }, { include_domains: ['a.com', 'b.org'] });
     expect(empty.warning).toContain('No results from a.com or b.org');

@@ -91,6 +91,16 @@ export function healthyOutcome(o: EngineOutcome): boolean {
   return o.paced === true;
 }
 
+/** fork: whether the direct engines are well enough that a browser is not needed.
+ * A paced-out engine alone says nothing is wrong, but once a web engine that was
+ * asked gave nothing usable, one held back beside it is no reason to wait: with
+ * a six-second DuckDuckGo gap that is every search close behind another. */
+export function directPoolHealthy(outcomes: readonly EngineOutcome[]): boolean {
+  if (outcomes.some((o) => healthyOutcome(o) && !o.paced)) return true;
+  const refused = outcomes.some((o) => !o.partialIndex && !o.skipped && !o.notAwaited);
+  return !refused && outcomes.some(healthyOutcome);
+}
+
 /** A stale or plain answer leaves this search's renewal available. */
 export function renewOffQuerySession(
   engine: SearchEngine,
@@ -202,6 +212,12 @@ export const ENGINE_PACE_JITTER_MS = 500;
 /** A paced request must leave at least this long before the pool deadline (at
  * most half the budget), so it has time to answer instead of being cut off. */
 export const ENGINE_PACE_SEND_MARGIN_MS = 1_000;
+
+/** fork: how long a search outside the core pool (research, agent, the
+ * aggregator fan-out) waits for an engine's paced slot. Room for five queries at
+ * the default gap, and under the DuckDuckGo gap, so a query it has no slot for
+ * goes on without it instead of holding the whole batch. */
+export const PACE_WAIT_MS = 4_000;
 
 /** One deadline for a whole search call: every dispatch wave, the fallback to
  * the general pool and the caller's own retries share it, so waves cannot stack

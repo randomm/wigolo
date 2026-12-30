@@ -10,7 +10,7 @@ export interface SiteOperators {
   query: string;
   include: string[];
   exclude: string[];
-  /** `host/path` of every operator that named a path. */
+  /** `host/path` of each included site, when every one of them named a path. */
   paths: string[];
 }
 
@@ -24,6 +24,10 @@ const HOST_RE = /^[a-z0-9-]+(?:\.[a-z0-9-]+)*$/;
 /** A bare suffix such as `site:gov`; a longer lone word is not a site. */
 const MAX_BARE_SUFFIX = 4;
 const MAX_PATH_WORDS = 4;
+/** Longer text is not a typed query; the patterns above are only fast on one. */
+const MAX_QUERY_CHARS = 2_000;
+/** Suffixes that `www.` alone turns into one site, such as www.gov.uk. */
+const COUNTRY_SUFFIX_RE = /^(?:ac|co|com|edu|gov|net|org)\.[a-z]{2}$/;
 
 function parseTarget(raw: string): { host: string; path: string } | null {
   const value = raw.replace(/^https?:\/\//i, '').replace(/^\*?\./, '').replace(/[.,;:]+$/, '');
@@ -33,7 +37,7 @@ function parseTarget(raw: string): { host: string; path: string } | null {
   } catch {
     return null;
   }
-  const host = url.hostname.replace(/^www\./, '');
+  const host = url.hostname;
   if (!HOST_RE.test(host)) return null;
   if (!host.includes('.') && !/^\*?\./.test(raw) && host.length > MAX_BARE_SUFFIX) return null;
   let path = url.pathname;
@@ -46,11 +50,13 @@ function parseTarget(raw: string): { host: string; path: string } | null {
 }
 
 /** Null when the query has no site operator that a domain filter can stand in for. */
-export function parseSiteOperators(query: string): SiteOperators | null {
+export function parseSiteOperators(query: string, keepPathWords = true): SiteOperators | null {
+  if (query.length > MAX_QUERY_CHARS) return null;
   const include = new Set<string>();
   const exclude = new Set<string>();
   const paths: string[] = [];
   const pathWords: string[] = [];
+  let everyPath = true;
 
   // Text inside double quotes is a phrase, not an operator.
   const marked = query
@@ -59,13 +65,21 @@ export function parseSiteOperators(query: string): SiteOperators | null {
     .map((part, i) =>
       i % 2 === 1
         ? part
-        : part.replace(OPERATOR_RE, (whole, before: string, minus: string, raw: string) => {
+        : part.replace(/(^|[\s(|])NOT\s+(?=site:)/g, '$1-').replace(OPERATOR_RE, (whole, before: string, minus: string, raw: string) => {
             const target = parseTarget(raw);
             // A domain filter has no path, so an excluded path stays with the engine.
             if (!target || (minus && target.path)) return whole;
-            (minus ? exclude : include).add(target.host);
-            if (target.path) {
-              paths.push(target.host + target.path);
+            if (minus) {
+              exclude.add(target.host);
+              return before + MARK;
+            }
+            // Pages are listed with or without `www.`; an exclusion stays exact.
+            const bare = target.host.replace(/^www\./, '');
+            const host = COUNTRY_SUFFIX_RE.test(bare) ? target.host : bare;
+            include.add(host);
+            if (!target.path) everyPath = false;
+            else {
+              paths.push(host + target.path);
               pathWords.push(...target.path.split(/[^\p{L}\p{N}.]+/u).filter((w) => w.length > 1));
             }
             return before + MARK;
@@ -74,19 +88,21 @@ export function parseSiteOperators(query: string): SiteOperators | null {
     .join('');
   if (include.size === 0 && exclude.size === 0) return null;
 
+  // A negated group would have to become exclusions; the engines get it as typed.
+  if (new RegExp(`(?:-|\\bNOT\\s*)\\(\\s*${MARK}`).test(marked)) return null;
   const folded = marked.replace(GROUP_RE, MARK).replace(CHAIN_RE, MARK);
   // `words OR site:x` asks for either; a filter would turn it into both.
   if (DANGLING_OR_RE.test(folded)) return null;
 
   let rest = folded.replaceAll(MARK, ' ').replace(/\s+/g, ' ').trim();
   const have = new Set(rest.toLowerCase().split(/[^\p{L}\p{N}.]+/u));
-  const missing = [...new Set(pathWords)].filter((w) => !have.has(w.toLowerCase())).slice(0, MAX_PATH_WORDS);
+  const missing = !keepPathWords ? [] : [...new Set(pathWords)].filter((w) => !have.has(w.toLowerCase())).slice(0, MAX_PATH_WORDS);
   rest = [rest, ...missing].filter(Boolean).join(' ');
   return {
     query: rest || [...include, ...exclude].join(' '),
     include: [...include],
     exclude: [...exclude],
-    paths,
+    paths: everyPath ? paths : [],
   };
 }
 
@@ -102,7 +118,7 @@ export function liftSiteOperators(input: SearchInput): { input: SearchInput; pat
   const unchanged = { input, paths: [] };
   const queries = Array.isArray(input.query) ? input.query : [input.query];
   if (queries.length === 0 || !queries.every((q) => typeof q === 'string')) return unchanged;
-  const parsed = queries.map(parseSiteOperators);
+  const parsed = queries.map((q) => parseSiteOperators(q, !input.exact_match));
   if (!parsed.every((p) => p !== null)) return unchanged;
 
   const include = [...new Set(parsed.flatMap((p) => p.include))];
@@ -122,6 +138,6 @@ export function liftSiteOperators(input: SearchInput): { input: SearchInput; pat
         ? { exclude_domains: [...new Set([...(input.exclude_domains ?? []), ...exclude])] }
         : {}),
     },
-    paths: parsed.flatMap((p) => p.paths),
+    paths: parsed.every((p) => p.paths.length > 0) ? parsed.flatMap((p) => p.paths) : [],
   };
 }

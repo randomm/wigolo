@@ -17,9 +17,9 @@
 - **fork** A failed search says what to do next: `next_step` names the blocked engines and how long they rest, and `retry_after_seconds` gives the shortest wait. REST sends the same text as `hint`.
 
 ### Changed
-- **fork** Over MCP, a failed search and a dead, blocked or slow page are normal results instead of tool errors. Agent hosts pause a whole server after a few tool errors, so a run of dead links locked search out too. Bad input and server faults are still tool errors.
+- **fork** Over MCP, a failed search and a dead, blocked or slow page are normal results instead of tool errors. Agent hosts pause a whole server after a few tool errors, so a run of dead links locked search out too. Bad input and a missing browser are still tool errors, and so is a search without results on the aggregator-only backend (`WIGOLO_SEARCH=searxng`).
 - **fork** The aggregator backend sends a query once. It used to add four generated variants to every search (`WIGOLO_QUERY_EXPAND_VARIANTS=5` brings them back), and in hybrid mode it also asked the direct engines a second time.
-- **fork** DuckDuckGo requests start at least 6 seconds apart (`WIGOLO_DDG_MIN_INTERVAL_MS`). A search with no slot in time goes on without it.
+- **fork** DuckDuckGo requests start at least 6 seconds apart (`WIGOLO_DDG_MIN_INTERVAL_MS`). A search, `research` or `agent` query with no slot within a few seconds goes on without it. A site search asks an engine a second time only when it found fewer than three pages.
 - **fork** A REST request over the in-flight cap waits up to 10 seconds for a slot before the 429 (`WIGOLO_SERVE_QUEUE_WAIT_MS`).
 - **fork** `research`, `agent`, `find_similar`, the one-shot CLI and the shell now share one direct engine pool, built from the core search roster. Engine rests, pacing, plugins and `WIGOLO_DISABLE_ENGINES` apply in all of them.
 - **fork** An engine that answers with `Retry-After` is not retried within the same search call.

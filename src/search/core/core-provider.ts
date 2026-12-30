@@ -18,7 +18,7 @@ import type {
 import { finalResults, finishSearch, latinOnly, markDispatch } from '../bing-script.js';
 import { scriptByUrl } from '../dedup.js';
 import { runV1Search, type OrchestratorOutput } from './orchestrator.js';
-import { healthyOutcome, SEARCH_ENGINE_DEADLINE_MS, type EngineOutcome } from './engine-base.js';
+import { directPoolHealthy, SEARCH_ENGINE_DEADLINE_MS, type EngineOutcome } from './engine-base.js';
 import { applyContextRank } from './context-rank.js';
 import { dedupAgainstRecentUrls } from './recent-cache-dedup.js';
 import { foldRerankIntoOrdering } from './rerank-fold.js';
@@ -504,7 +504,7 @@ export class CoreSearchProvider implements SearchProvider {
             report(true); // A failed dispatch cannot establish that every engine refused.
             throw error;
           });
-          report(out.outcomes?.some(healthyOutcome) ?? false);
+          report(directPoolHealthy(out.outcomes ?? []));
           return out;
         }),
       );
@@ -586,11 +586,13 @@ export class CoreSearchProvider implements SearchProvider {
             existing.dedup_kept += kept;
             // A query that stopped waiting for this engine says nothing about
             // it: any real attempt from another query decides the row.
-            if (o.notAwaited) continue;
-            if (existing.reason === 'not_needed') {
+            // fork: so does one that held its request back for pacing.
+            if (o.notAwaited || (o.paced && existing.reason !== 'not_needed')) continue;
+            if (existing.reason === 'not_needed' || existing.reason === 'paced') {
               existing.outcome = outcome;
               delete existing.reason;
               delete existing.error;
+              delete existing.cooldown_remaining_ms;
             }
             if (outcome !== 'ok' && existing.outcome === 'ok') existing.outcome = outcome;
             if (o.error && !existing.error) existing.error = o.error;

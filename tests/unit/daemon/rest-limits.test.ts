@@ -125,6 +125,18 @@ describe('readJsonBodyCapped', () => {
     await expect(readJsonBodyCapped(mkReq([big]), 1024)).rejects.toBeInstanceOf(BodyTooLargeError);
   });
 
+  it('rejects when the client leaves before the body ends, or has already left', async () => {
+    const leaving = new PassThrough();
+    const pending = readJsonBodyCapped(leaving as unknown as IncomingMessage, 1024);
+    leaving.write('{"a"');
+    leaving.destroy();
+    await expect(pending).rejects.toThrow();
+    const left = new PassThrough();
+    left.destroy();
+    await new Promise((r) => setImmediate(r));
+    await expect(readJsonBodyCapped(left as unknown as IncomingMessage, 1024)).rejects.toThrow();
+  });
+
   it('empty body → {} (treated as no fields)', async () => {
     const parsed = await readJsonBodyCapped(mkReq([Buffer.from('')]), 1024);
     expect(parsed).toEqual({});
