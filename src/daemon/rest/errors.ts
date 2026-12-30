@@ -139,6 +139,13 @@ export interface StageFailure {
   stage: string;
 }
 
+/** True when the page or its site failed, not the call or this server. The
+ * stealth browser has its own code for a page it could not load. */
+export function isUpstreamFetchFailure(f: Pick<StageFailure, 'error' | 'stage'>): boolean {
+  return f.stage === 'fetch' &&
+    (FETCH_UPSTREAM_REASONS.has(f.error) || HTTP_STATUS_CODE.test(f.error) || f.error === 'playwright_fetch_failed');
+}
+
 /**
  * Map a StageResult failure to an HTTP status. Conservative + table-driven:
  * 503 for known unavailability, 502 for fetch-stage upstream failures, 400 for

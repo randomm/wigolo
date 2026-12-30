@@ -250,9 +250,7 @@ describe('last-resort lane', () => {
   // starting a browser then would only add a slow search to the burst.
   it.each<[Behaviour, Behaviour]>([
     ['paced', 'paced'],
-    ['paced', 'fail'],
     ['rest', 'paced'],
-    ['paced', 'off'],
   ])('never runs when a direct engine was only paced out (%s, %s)', async (a, b) => {
     const l = lane();
     roster.general = [engine('bing', a).entry, engine('duckduckgo', b).entry, l.entry];
@@ -260,6 +258,19 @@ describe('last-resort lane', () => {
     expect(out.outcomes.some((o) => o.paced === true)).toBe(true);
     expect(l.spy).not.toHaveBeenCalled();
     expect(out.pool_degraded?.reasons ?? []).not.toContain('last_resort');
+  });
+
+  // fork: with DuckDuckGo spaced six seconds apart, one paced engine is the
+  // normal case. When every web engine that was asked refused, waiting for it
+  // left the search with nothing.
+  it.each<[Behaviour, Behaviour]>([
+    ['paced', 'fail'],
+    ['paced', 'off'],
+  ])('runs when the web engine that was asked refused beside a paced one (%s, %s)', async (a, b) => {
+    const l = lane();
+    roster.general = [engine('bing', a).entry, engine('duckduckgo', b).entry, l.entry];
+    await runV1Search({ query: QUERY, category: 'general' });
+    expect(l.spy).toHaveBeenCalledTimes(1);
   });
 
   it('never runs in a burst of searches that paces out every healthy engine', async () => {
@@ -642,21 +653,14 @@ describe('last-resort lane', () => {
     expect(out.enginesUsed).toEqual(['bing_browser']);
   });
 
-  // The general fallback is part of the same search: a vertical engine that
-  // was paced out is healthy and keeps the lane shut there too.
-  it.each<Behaviour>(['paced'])(
-    'never runs on the general fallback after a vertical engine was healthy (%s)',
-    async (codeBehaviour) => {
-      const l = lane();
-      roster.code = [engine('github-code', codeBehaviour).entry];
-      roster.general = [engine('bing', 'fail').entry, engine('duckduckgo', 'rest').entry, l.entry];
-      const out = await runV1Search({ query: QUERY, category: 'code' });
-      expect(out.outcomes.some((o) => o.engine === 'bing')).toBe(true);
-      expect(l.spy).not.toHaveBeenCalled();
-      expect(out.pool_degraded?.reasons ?? []).not.toContain('last_resort');
-    },
-    15_000,
-  );
+  // fork: a vertical engine that was only paced out is no answer for the web.
+  it('runs on the general fallback after a vertical engine was paced out and every web engine refused', async () => {
+    const l = lane();
+    roster.code = [engine('github-code', 'paced').entry];
+    roster.general = [engine('bing', 'fail').entry, engine('duckduckgo', 'rest').entry, l.entry];
+    await runV1Search({ query: QUERY, category: 'code' });
+    expect(l.spy).toHaveBeenCalledTimes(1);
+  }, 15_000);
 
   // A vertical engine that found nothing is not an answer for the web: when
   // every general engine then refused too, the lane runs on the fallback.

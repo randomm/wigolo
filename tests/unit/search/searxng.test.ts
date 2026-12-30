@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
 import { createServer, type Server } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { SearxngClient } from '../../../src/search/searxng.js';
@@ -59,6 +59,21 @@ describe('SearxngClient', () => {
     const client = new SearxngClient(`http://127.0.0.1:${port}`);
     const results = await client.search('typescript tutorial', { maxResults: 2 });
     expect(results).toHaveLength(2);
+  });
+
+  it('reports blocked engines instead of an empty answer', async () => {
+    const reply = (body: unknown) => vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify(body)));
+    const client = new SearxngClient('http://127.0.0.1:1');
+    try {
+      reply({ results: [], unresponsive_engines: [['google', 'access denied'], ['brave', 'too many requests']] });
+      await expect(client.search('q')).rejects.toThrow('google: access denied, brave: too many requests');
+      reply({ results: [], unresponsive_engines: [] });
+      expect(await client.search('q')).toEqual([]);
+      reply({ ...fixture, unresponsive_engines: [['google', 'access denied']] });
+      expect(await client.search('q')).toHaveLength(3);
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 
   it('throws on non-200 response', async () => {

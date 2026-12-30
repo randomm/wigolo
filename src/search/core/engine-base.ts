@@ -91,6 +91,16 @@ export function healthyOutcome(o: EngineOutcome): boolean {
   return o.paced === true;
 }
 
+/** fork: whether the direct engines are well enough that a browser is not needed.
+ * A paced-out engine alone says nothing is wrong, but once a web engine that was
+ * asked gave nothing usable, one held back beside it is no reason to wait: with
+ * a six-second DuckDuckGo gap that is every search close behind another. */
+export function directPoolHealthy(outcomes: readonly EngineOutcome[]): boolean {
+  if (outcomes.some((o) => healthyOutcome(o) && !o.paced)) return true;
+  const refused = outcomes.some((o) => !o.partialIndex && !o.skipped && !o.notAwaited);
+  return !refused && outcomes.some(healthyOutcome);
+}
+
 /** A stale or plain answer leaves this search's renewal available. */
 export function renewOffQuerySession(
   engine: SearchEngine,
@@ -203,6 +213,12 @@ export const ENGINE_PACE_JITTER_MS = 500;
  * most half the budget), so it has time to answer instead of being cut off. */
 export const ENGINE_PACE_SEND_MARGIN_MS = 1_000;
 
+/** fork: how long a search outside the core pool (research, agent, the
+ * aggregator fan-out) waits for an engine's paced slot. Room for five queries at
+ * the default gap, and under the DuckDuckGo gap, so a query it has no slot for
+ * goes on without it instead of holding the whole batch. */
+export const PACE_WAIT_MS = 4_000;
+
 /** One deadline for a whole search call: every dispatch wave, the fallback to
  * the general pool and the caller's own retries share it, so waves cannot stack
  * their pool budgets. Room for a first wave at the orchestrator's 3.5s pool
@@ -218,6 +234,14 @@ export const ARXIV_MIN_INTERVAL_MS = 3_000;
 /** mwmbl's minimum gap: its public API is run by a non-profit, so one search's
  * queries never reach it closer than this. */
 export const MWMBL_MIN_INTERVAL_MS = 2_000;
+
+/** fork: DuckDuckGo's minimum gap. In production most blocks followed four or
+ * more requests within seconds. `WIGOLO_DDG_MIN_INTERVAL_MS` overrides. */
+const DDG_MIN_INTERVAL_MS = 6_000;
+export function duckDuckGoMinIntervalMs(raw = process.env.WIGOLO_DDG_MIN_INTERVAL_MS): number {
+  const n = Number(raw);
+  return raw && Number.isInteger(n) && n >= ENGINE_PACE_MIN_GAP_MS ? n : DDG_MIN_INTERVAL_MS;
+}
 
 /** Name-keyed minimum gaps for rate-limit-prone engines. NOT cleared by
  * resetBreakers — it is static config, not per-run state. */

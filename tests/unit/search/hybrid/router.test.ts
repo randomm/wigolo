@@ -703,7 +703,11 @@ describe('HybridSearchProvider', () => {
 
     const callContext = core.search.mock.calls[0][1];
     expect(callContext).toEqual({ ...ctx, skipLastResort: true, offQueryRenewed: new Set(), deferResultFilter: true, scriptSources: expect.any(Map), scriptFilterStats: { dropped: 0 } });
-    expect(sx.search.mock.calls[0][1]).toBe(callContext);
+    const fallbackContext = sx.search.mock.calls[0][1];
+    expect(fallbackContext).toEqual({ ...callContext, engineFailures: [] });
+    for (const key of ['offQueryRenewed', 'scriptSources', 'scriptFilterStats']) {
+      expect(fallbackContext[key]).toBe(callContext[key]);
+    }
 
     await hybrid.search({ query: 'q', include_domains: ['example.com'] }, ctx);
     expect(core.search.mock.calls[1][1].scriptSources).not.toBe(callContext.scriptSources);
@@ -719,5 +723,50 @@ describe('HybridSearchProvider', () => {
 
     expect(core.search).toHaveBeenCalledWith(expect.anything(), expect.objectContaining(ctx));
     expect(core.search.mock.calls[0][1].skipLastResort).toBeUndefined();
+  });
+});
+
+describe('HybridSearchProvider fallback engines', () => {
+  const engine = (name: string) => ({ name, search: vi.fn() });
+  const engines = [engine('searxng'), engine('duckduckgo')];
+  let failure = 'google: access denied';
+  const asked = async (input: SearchInput, pool = engines) => {
+    let names: string[] = [];
+    const sx: MockProvider = {
+      name: 'searxng',
+      search: vi.fn(async (_input: SearchInput, ctx: SearchContext) => {
+        names = ctx.engines.map((e) => e.name);
+        ctx.engineFailures?.push({ engine: 'searxng', message: failure });
+        return fail('searxng(q): google: access denied');
+      }),
+    } as MockProvider;
+    const core = mockProvider('core', () => ok({
+      engine_telemetry: [{ name: 'duckduckgo', latency_ms: 0, result_count: 0, dedup_kept: 0, outcome: 'skipped', reason: 'challenge' }],
+      engine_warnings: [],
+    }));
+    const out = await new HybridSearchProvider(core, sx).search(input, { ...makeContext(), engines: pool });
+    return { names, out };
+  };
+
+  it('asks the sidecar alone: core has just asked the direct engines', async () => {
+    expect((await asked({ query: 'q' })).names).toEqual(['searxng']);
+  });
+
+  it('keeps the pool when the caller named engines or there is no sidecar', async () => {
+    expect((await asked({ query: 'q', search_engines: ['duckduckgo'] })).names).toEqual(['searxng', 'duckduckgo']);
+    expect((await asked({ query: 'q' }, [engines[1]])).names).toEqual(['duckduckgo']);
+  });
+
+  it('reports why the fallback failed', async () => {
+    const { out } = await asked({ query: 'q' });
+    expect(out.ok && out.data.status).toBe('failed');
+    expect(out.ok && out.data.engine_warnings).toEqual([{ engine: 'searxng', code: 'error', message: 'google: access denied' }]);
+  });
+
+  it('gives a fallback failure the same stable codes as a core one', async () => {
+    failure = 'SearXNG returned 500';
+    const { out } = await asked({ query: 'q' });
+    expect(out.ok && out.data.engine_warnings?.[0].code).toBe('http_500');
+    failure = 'google: access denied';
   });
 });

@@ -15,6 +15,7 @@ import { buildStructuredFallback } from '../answer-synthesis.js';
 import { renderCitationsXml } from '../citations.js';
 import { canonicalResultUrl } from '../dedup.js';
 import { mergeResults } from './merge.js';
+import { classifyError } from '../core/engine-warnings.js';
 import { capMergedPageReads } from '../page-read.js';
 import { readObjectiveTargets, readsFollowObjective, restorePageReads } from '../objective-reads.js';
 import { searchReadOptions } from '../core/core-provider.js';
@@ -133,15 +134,36 @@ export class HybridSearchProvider implements SearchProvider {
     // The fallback counts as one more engine in the status.
     const withFallback = (data: SearchOutput, fallbackFailed: boolean): StageResult<SearchOutput> => {
       const core = engineCountsFromTelemetry(data);
+      // fork: core telemetry never names the fallback's own engine, so a search
+      // with no results could not say that the fallback was blocked too.
+      const asked = new Set((data.engine_telemetry ?? []).map((t) => t.name));
+      const extra = new Map(engineFailures.filter((f) => !asked.has(f.engine)).map((f) => [f.engine, f.message]));
+      if (fallbackFailed && extra.size > 0) {
+        data.engine_warnings = [
+          ...(data.engine_warnings ?? []),
+          ...[...extra].map(([engine, message]) => ({ engine, code: classifyError(message).code, message })),
+        ];
+      }
       return withSearchStatus(
         { ok: true, data },
         { total: core.total + 1, failed: core.failed + (fallbackFailed ? 1 : 0) },
       );
     };
 
+    // fork: core has just asked the direct engines. Asking them again here
+    // doubled their load and got nothing new, so the fallback is the sidecar
+    // alone, unless the caller named engines or the sidecar is not in the pool.
+    const engineFailures: Array<{ engine: string; message: string }> = [];
+    const sidecar = (ctx.engines ?? []).filter((e) => e.name === 'searxng');
+    const fallbackContext = {
+      ...callContext,
+      engineFailures,
+      ...(sidecar.length > 0 && !input.search_engines?.length && { engines: sidecar }),
+    };
+
     let searxngResult: StageResult<SearchOutput>;
     try {
-      searxngResult = await this.searxng.search(input, callContext);
+      searxngResult = await this.searxng.search(input, fallbackContext);
     } catch (err) {
       log.warn('searxng fallback threw; returning core result', {
         error: String(err),

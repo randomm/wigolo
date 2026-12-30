@@ -53,6 +53,20 @@ export function maxConcurrency(): number {
   return 16;
 }
 
+/** fork: how long a request over the cap waits for a slot before its 429, in
+ * ms; `WIGOLO_SERVE_QUEUE_WAIT_MS` overrides and 0 refuses at once. */
+export function queueWaitMs(): number {
+  const override = process.env.WIGOLO_SERVE_QUEUE_WAIT_MS;
+  if (override) {
+    const n = Number(override);
+    if (Number.isInteger(n) && n >= 0) return n;
+  }
+  return 10_000;
+}
+
+/** Requests that may wait at once; more are refused, so a stall cannot pile up. */
+const MAX_QUEUED = 64;
+
 export interface ClampSpec {
   tool: string;
   field: string;
@@ -152,6 +166,11 @@ export function readJsonBodyCapped(req: IncomingMessage, capBytes: number): Prom
       });
     });
     req.on('error', (err) => finish(() => reject(err)));
+    // fork: a client that left sends no 'end'. Unsettled, its slot would stay
+    // taken for good, which a wait in the queue makes far more likely.
+    const left = (): void => finish(() => reject(new Error('client closed the request')));
+    req.on('close', left);
+    if (req.destroyed) left();
   });
 }
 
@@ -159,7 +178,8 @@ export function readJsonBodyCapped(req: IncomingMessage, capBytes: number): Prom
  * released ONLY when the handler promise settles (never at 504). */
 export class ConcurrencySlots {
   private inFlight = 0;
-  constructor(private readonly cap: number) {}
+  private readonly queue: Array<() => void> = [];
+  constructor(private readonly cap: number, private readonly maxQueued = MAX_QUEUED) {}
 
   tryAcquire(): boolean {
     if (this.inFlight >= this.cap) return false;
@@ -167,8 +187,39 @@ export class ConcurrencySlots {
     return true;
   }
 
+  /** fork: a slot now, or the next one freed within `waitMs`. False when the
+   * wait ran out, the queue is full, or `signal` aborted (the client left). */
+  acquire(waitMs: number, signal?: AbortSignal): Promise<boolean> {
+    if (signal?.aborted) return Promise.resolve(false);
+    if (this.tryAcquire()) return Promise.resolve(true);
+    if (waitMs <= 0 || this.queue.length >= this.maxQueued) return Promise.resolve(false);
+    return new Promise((resolve) => {
+      const settle = (got: boolean): void => {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', leave);
+        resolve(got);
+      };
+      const granted = (): void => settle(true);
+      const leave = (): void => {
+        const at = this.queue.indexOf(granted);
+        if (at >= 0) this.queue.splice(at, 1);
+        settle(false);
+      };
+      const timer = setTimeout(leave, waitMs);
+      signal?.addEventListener('abort', leave, { once: true });
+      this.queue.push(granted);
+    });
+  }
+
   release(): void {
-    if (this.inFlight > 0) this.inFlight--;
+    // A freed slot goes straight to the longest waiter, so it stays counted.
+    const next = this.queue.shift();
+    if (next) next();
+    else if (this.inFlight > 0) this.inFlight--;
+  }
+
+  get waiting(): number {
+    return this.queue.length;
   }
 
   get active(): number {

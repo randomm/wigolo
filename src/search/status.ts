@@ -45,8 +45,10 @@ export function withSearchStatus(
   return { ok: true, data: { ...computeSearchStatus(rest, counts), ...rest } };
 }
 
-// A search is a tool error only when it failed; partial and empty are
-// successes. A body without a status keeps the older rule (a set `error`).
+// fork: a body with a status is an answer, `failed` included: it says what went
+// wrong and what to do next. Agent hosts pause every tool of a server after a
+// few tool errors, so a blocked engine used to lock fetch out as well. A body
+// without a status keeps the older rule (a set `error`).
 export function isSearchError(data: Pick<SearchOutput, 'status' | 'error'>): boolean {
-  return data.status !== undefined ? data.status === 'failed' : !!data.error;
+  return data.status === undefined && !!data.error;
 }

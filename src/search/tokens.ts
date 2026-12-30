@@ -1,8 +1,14 @@
-import { encode, decode } from 'gpt-tokenizer';
+import { encode as encodeRaw, decode } from 'gpt-tokenizer';
 
 export const TRUNC_MARKER = '\n\n[... content truncated]';
 // fork: exported so a caller can budget the marker when it adds one itself.
 export const MARKER_TOKEN_BUDGET = 6;
+
+// fork: a page may spell a control token such as `<|im_start|>` (model cards do).
+// The tokenizer refuses those by default, which failed the whole fetch; here
+// they are ordinary text.
+const PLAIN_TEXT = { disallowedSpecial: new Set<string>() };
+const encode = (text: string): number[] => encodeRaw(text, PLAIN_TEXT);
 
 export function countTokens(text: string): number {
   if (!text) return 0;

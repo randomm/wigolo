@@ -23,6 +23,7 @@ import { handleFetch } from './tools/fetch.js';
 import { handleSearch } from './tools/search.js';
 import { buildSearchContentBlocks } from './server/search-response.js';
 import { isSearchError } from './search/status.js';
+import { isUpstreamFetchFailure } from './daemon/rest/errors.js';
 import { handleCrawl } from './tools/crawl.js';
 import { handleCache } from './tools/cache.js';
 import { handleExtract } from './tools/extract.js';
@@ -525,7 +526,9 @@ export function createMcpServer(subsystems: Subsystems): Server {
       if (!r.ok) {
         return {
           content: [{ type: 'text', text: JSON.stringify({ error: r.error, error_reason: r.error_reason, stage: r.stage, ...(r.hint ? { hint: r.hint } : {}) }, null, 2) }],
-          isError: true,
+          // fork: a dead, blocked or slow page is an answer about that page. Agent
+          // hosts pause a whole server after a few tool errors.
+          isError: !isUpstreamFetchFailure(r),
         };
       }
       return {

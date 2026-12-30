@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi, beforeAll, afterAll } from 'vitest';
 import { initDatabase, closeDatabase } from '../../src/cache/db.js';
 import { resetConfig } from '../../src/config.js';
 import type { SmartRouter } from '../../src/fetch/router.js';
@@ -23,6 +23,10 @@ vi.mock('../../src/providers/extract-provider.js', () => ({
 
 import { handleSearch } from '../../src/tools/search.js';
 import * as multiQueryMod from '../../src/search/multi-query.js';
+
+// fork: generated suffix variants are opt-in; this file covers them switched on.
+beforeAll(() => { vi.stubEnv('WIGOLO_QUERY_EXPAND_VARIANTS', '5'); });
+afterAll(() => { vi.unstubAllEnvs(); });
 
 describe('search mode=deep — query expansion', () => {
   beforeEach(() => {

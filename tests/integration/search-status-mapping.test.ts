@@ -1,9 +1,8 @@
 /**
  * WHY: a failed search must not look like a normal answer to a REST or MCP
- * client. A REST client branches on the HTTP status and an MCP agent on the
- * tool-error flag; both must see `failed` as an error while `partial` and
- * `empty` stay successes, and both must keep the full search body so the
- * caller can still read `reason` and `engine_telemetry`.
+ * client. A REST client branches on the HTTP status; an MCP agent reads
+ * `status` and `next_step`. Both keep the full search body so the caller can
+ * still read `reason` and `engine_telemetry`.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import * as http from 'node:http';
@@ -114,7 +113,7 @@ async function viaRest() {
   }
 }
 
-async function viaMcp(args: Record<string, unknown> = ARGS) {
+async function viaMcp(args: Record<string, unknown> = ARGS, name = 'search') {
   const { initSubsystems, createMcpServer } = await import('../../src/server.js');
   const subs = await initSubsystems();
   const server = createMcpServer(subs);
@@ -122,7 +121,7 @@ async function viaMcp(args: Record<string, unknown> = ARGS) {
   const client = new Client({ name: 'test-client', version: '1.0' });
   await Promise.all([server.connect(st), client.connect(ct)]);
   try {
-    const res = await client.callTool({ name: 'search', arguments: args });
+    const res = await client.callTool({ name, arguments: args });
     const block = (res.content as Array<{ type: string; text: string }>)[0];
     return { isError: res.isError === true, body: JSON.parse(block.text) as Record<string, unknown> };
   } finally {
@@ -155,6 +154,8 @@ describe('search status → REST HTTP status', () => {
     expect(r.body.status).toBe('failed');
     expect(r.body.reason).toBe('all_engines_failed');
     expect(r.body.results).toEqual([]);
+    expect(r.body.hint).toBe(r.body.next_step);
+    expect(r.body.hint).toMatch(/does not mean that nothing exists/);
     expect(Array.isArray(r.body.engine_telemetry)).toBe(true);
     expect((r.body.engine_telemetry as unknown[]).length).toBeGreaterThan(0);
   }, 30000);
@@ -173,10 +174,12 @@ describe('search status → MCP tools/call isError', () => {
     expect(r.body.reason).toBe(reason);
   }, 30000);
 
-  it('failed sets isError and keeps the structured search body unchanged', async () => {
+  it('failed is an answer that says what to do next, not a tool error', async () => {
     state.general = SCENARIOS.failed();
     const r = await viaMcp();
-    expect(r.isError).toBe(true);
+    // Agent hosts pause a whole server after a few tool errors.
+    expect(r.isError).toBe(false);
+    expect(r.body.next_step).toContain('upstream down');
     expect(r.body.status).toBe('failed');
     expect(r.body.reason).toBe('all_engines_failed');
     expect(r.body.results).toEqual([]);
@@ -185,6 +188,60 @@ describe('search status → MCP tools/call isError', () => {
   }, 30000);
 });
 
+describe('site: typed into the query', () => {
+  it('returns pages of that site only and echoes the query as asked', async () => {
+    state.general = SCENARIOS.ok();
+    const query = `site:bing.test ${QUERY}`;
+    const r = await viaMcp({ ...ARGS, query });
+    const urls = (r.body.results as Array<{ url: string }>).map((x) => new URL(x.url).hostname);
+    expect(urls.length).toBeGreaterThan(0);
+    expect(new Set(urls)).toEqual(new Set(['bing.test']));
+    expect(r.body.query).toBe(query);
+  }, 30000);
+
+  it('says so when that site has nothing instead of returning other sites', async () => {
+    state.general = SCENARIOS.ok();
+    const r = await viaMcp({ ...ARGS, query: `site:absent.test ${QUERY}` });
+    expect(r.body.results).toEqual([]);
+    expect(r.body.notice).toContain('No results from absent.test');
+  }, 30000);
+});
+
+describe('DuckDuckGo spacing inside one search', () => {
+  it('an engine that answered is not marked failed by its own skipped second ask', async () => {
+    const { wrapWithRetryAndBreaker, resetBreakers, registerEngineMinInterval } = await import('../../src/search/core/engine-base.js');
+    registerEngineMinInterval('spaced', 6_000);
+    resetBreakers();
+    const search = vi.fn().mockResolvedValue([]);
+    state.general = [answers('bing', []), { engine: wrapWithRetryAndBreaker({ name: 'spaced', search }) }];
+    const r = await viaMcp({ ...ARGS, query: `site:absent.test ${QUERY}` });
+    expect(search).toHaveBeenCalledTimes(1);
+    expect(r.body.status).toBe('empty');
+    expect(r.body.next_step).toBeUndefined();
+    expect(r.body.notice).toContain('No results from absent.test');
+  }, 30000);
+});
+
+describe('fetch failures → MCP tools/call isError', () => {
+  it.each([
+    [{ ok: false, error: 'http_404', error_reason: 'Upstream returned HTTP 404', stage: 'fetch' }, false],
+    [{ ok: false, error: 'blocked_by_challenge', error_reason: 'blocked', stage: 'fetch' }, false],
+    [{ ok: false, error: 'fetch_failed', error_reason: 'Request timed out', stage: 'fetch' }, false],
+    [{ ok: false, error: 'playwright_fetch_failed', error_reason: 'Timeout 30000ms exceeded', stage: 'fetch' }, false],
+    [{ ok: false, error: 'invalid_url', error_reason: 'bad url', stage: 'fetch' }, true],
+    [{ ok: false, error: 'browser_engine_unavailable', error_reason: 'no browser', stage: 'fetch' }, true],
+  ])('%j → isError %s', async (result, isError) => {
+    const tool = await import('../../src/tools/fetch.js');
+    const spy = vi.spyOn(tool, 'handleFetch').mockResolvedValue(result as never);
+    try {
+      const r = await viaMcp({ url: 'https://example.com' }, 'fetch');
+      expect(r.isError).toBe(isError);
+      expect(r.body.error).toBe(result.error);
+    } finally {
+      spy.mockRestore();
+    }
+  }, 30000);
+});
 
 describe('legacy result lists', () => {
   it.each(['default', 'cache'])('hiding every row must signal no results to scripts and MCP clients in %s mode', async mode => {

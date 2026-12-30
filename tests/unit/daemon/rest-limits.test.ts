@@ -125,6 +125,18 @@ describe('readJsonBodyCapped', () => {
     await expect(readJsonBodyCapped(mkReq([big]), 1024)).rejects.toBeInstanceOf(BodyTooLargeError);
   });
 
+  it('rejects when the client leaves before the body ends, or has already left', async () => {
+    const leaving = new PassThrough();
+    const pending = readJsonBodyCapped(leaving as unknown as IncomingMessage, 1024);
+    leaving.write('{"a"');
+    leaving.destroy();
+    await expect(pending).rejects.toThrow();
+    const left = new PassThrough();
+    left.destroy();
+    await new Promise((r) => setImmediate(r));
+    await expect(readJsonBodyCapped(left as unknown as IncomingMessage, 1024)).rejects.toThrow();
+  });
+
   it('empty body → {} (treated as no fields)', async () => {
     const parsed = await readJsonBodyCapped(mkReq([Buffer.from('')]), 1024);
     expect(parsed).toEqual({});
@@ -151,5 +163,52 @@ describe('ConcurrencySlots', () => {
     slots.release();
     expect(slots.tryAcquire()).toBe(true);
     expect(slots.tryAcquire()).toBe(false);
+  });
+
+  it('a waiter gets the next freed slot, in the order it asked', async () => {
+    const slots = new ConcurrencySlots(1);
+    slots.tryAcquire();
+    const order: string[] = [];
+    const a = slots.acquire(1_000).then((ok) => order.push(`a:${ok}`));
+    const b = slots.acquire(1_000).then((ok) => order.push(`b:${ok}`));
+    slots.release();
+    await a;
+    expect(order).toEqual(['a:true']);
+    expect(slots.active).toBe(1);
+    slots.release();
+    await b;
+    expect(order).toEqual(['a:true', 'b:true']);
+    slots.release();
+    expect(slots.active).toBe(0);
+  });
+
+  it('a waiter whose time runs out is refused and takes no slot later', async () => {
+    const slots = new ConcurrencySlots(1);
+    slots.tryAcquire();
+    expect(await slots.acquire(10)).toBe(false);
+    slots.release();
+    expect(slots.active).toBe(0);
+    expect(slots.waiting).toBe(0);
+  });
+
+  it('a waiter whose client hung up leaves the queue', async () => {
+    const slots = new ConcurrencySlots(1);
+    slots.tryAcquire();
+    const gone = new AbortController();
+    const waiting = slots.acquire(5_000, gone.signal);
+    gone.abort();
+    expect(await waiting).toBe(false);
+    slots.release();
+    expect(slots.active).toBe(0);
+  });
+
+  it('refuses at once when the queue is full or the wait is zero', async () => {
+    const slots = new ConcurrencySlots(1, 1);
+    slots.tryAcquire();
+    expect(await slots.acquire(0)).toBe(false);
+    const first = slots.acquire(1_000);
+    expect(await slots.acquire(1_000)).toBe(false);
+    slots.release();
+    expect(await first).toBe(true);
   });
 });

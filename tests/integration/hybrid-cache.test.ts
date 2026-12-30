@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, beforeAll, afterAll } from 'vitest';
 import * as providers from '../../src/providers/search-provider.js';
 import { executeSearch } from '../../src/repl/commands/search.js';
 import { parseLine } from '../../src/repl/parser.js';
@@ -14,6 +14,10 @@ import { HybridSearchProvider } from '../../src/search/hybrid/router.js';
 import { LegacySearxngProvider } from '../../src/search/legacy/searxng-provider.js';
 import { buildSearchContentBlocks } from '../../src/server/search-response.js';
 import type { RawSearchResult, SearchInput, SearchOutput, SearchResultItem } from '../../src/types.js';
+
+// fork: generated suffix variants are opt-in; this file covers them switched on.
+beforeAll(() => { vi.stubEnv('WIGOLO_QUERY_EXPAND_VARIANTS', '5'); });
+afterAll(() => { vi.unstubAllEnvs(); });
 
 const runV1Search = vi.hoisted(() => vi.fn());
 vi.mock('../../src/integrations/cloud/llm/run.js', () => ({ isLlmConfiguredWithKeyStore: async () => false }));

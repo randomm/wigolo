@@ -106,8 +106,8 @@ Non-2xx responses carry a consistent JSON body: `error` (message), `error_reason
 | `status` | HTTP | Body |
 |---|---|---|
 | `ok`, `partial`, `empty` | 200 | The search response. `partial` and `empty` carry a `reason`. |
-| `failed` | 502 | The full search response (`results`, `status`, `reason`, `engine_telemetry`, ...) plus `ok: false`, `error` (message), `error_reason` (the same code as `reason`: `all_engines_failed`, `some_engines_failed` or `off_query`) and `stage: "search"`. |
+| `failed` | 502 | The full search response (`results`, `status`, `reason`, `engine_telemetry`, ...) plus `ok: false`, `error` (message), `error_reason` (the same code as `reason`: `all_engines_failed`, `some_engines_failed` or `off_query`), `hint` (the same text as `next_step`: which engines are blocked and what to do instead) and `stage: "search"`. `retry_after_seconds` is set when an engine gave a time. |
 
-Proxies and retry middleware often retry a 502. A failed search can succeed on a retry when the engines recover, but cap retries. The compat shim's search route also returns 502 `{success: false}` for a failed search.
+Proxies and retry middleware often retry a 502. A failed search can succeed on a retry when the engines recover, but cap retries and wait `retry_after_seconds`. The compat shim's search route also returns 502 `{success: false}` for a failed search.
 
 [← Docs index](./README.md) · [Next: SDKs](./sdks.md)

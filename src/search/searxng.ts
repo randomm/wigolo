@@ -46,6 +46,8 @@ interface SearxngApiResponse {
   results: SearxngApiResult[];
   query: string;
   number_of_results: number;
+  /** `[engine, reason]` for each engine that did not answer. */
+  unresponsive_engines?: Array<[string, string]>;
 }
 
 export class SearxngClient implements SearchEngine {
@@ -101,6 +103,13 @@ export class SearxngClient implements SearchEngine {
 
     const data = (await response.json()) as SearxngApiResponse;
     const total = data.results.length;
+
+    // fork: no results while engines were blocked is a failed search, not an
+    // answer of "nothing exists".
+    const blocked = data.unresponsive_engines ?? [];
+    if (total === 0 && blocked.length > 0) {
+      throw new Error(`no results; ${blocked.map(([name, why]) => `${name}: ${why}`).join(', ')}`);
+    }
 
     return data.results.slice(0, maxResults).map((r, i) => {
       const published = r.publishedDate ?? r.pubdate ?? undefined;

@@ -355,10 +355,12 @@ describe('mergeWithRRF', () => {
 // --- expandIfSingle tests ---
 
 describe('expandIfSingle', () => {
-  it('expands a single string into up to 5 variants', () => {
+  it('sends a single string once unless variants are asked for', () => {
+    expect(expandIfSingle('postgres replication')).toEqual(['postgres replication']);
+    vi.stubEnv('WIGOLO_QUERY_EXPAND_VARIANTS', '5');
     const out = expandIfSingle('postgres replication');
-    expect(out.length).toBeGreaterThanOrEqual(2);
-    expect(out.length).toBeLessThanOrEqual(5);
+    vi.unstubAllEnvs();
+    expect(out).toHaveLength(5);
     expect(out[0]).toBe('postgres replication');
   });
 

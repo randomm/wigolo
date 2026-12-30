@@ -13,13 +13,21 @@
 - **fork** `fetch` reads long pages in windows: `start_index` resumes where the last call stopped, and `total_chars` / `next_start_index` say how much is left. Windows reassemble the page exactly, from the cache or live. `include_link_text: true` adds `link_details`: each link's text and the heading it sits under.
 - **fork** `diff` accepts `content_hash` on both sides, and over MCP and REST it can now compare a cached page with a live fetch, as the shell does.
 - **fork** `agent` takes `force_refresh`, and otherwise reuses pages already in the cache under the same rules as `research`.
+- **fork** `site:example.com` and `-site:example.com` in a search query work as `include_domains` and `exclude_domains`. Results from other sites are dropped, and an empty set names the site that had nothing.
+- **fork** A failed search says what to do next: `next_step` names the blocked engines and how long they rest, and `retry_after_seconds` gives the shortest wait. REST sends the same text as `hint`.
 
 ### Changed
+- **fork** Over MCP, a failed search and a dead, blocked or slow page are normal results instead of tool errors. Agent hosts pause a whole server after a few tool errors, so a run of dead links locked search out too. Bad input and a missing browser are still tool errors, and so is a search without results on the aggregator-only backend (`WIGOLO_SEARCH=searxng`).
+- **fork** The aggregator backend sends a query once. It used to add four generated variants to every search (`WIGOLO_QUERY_EXPAND_VARIANTS=5` brings them back), and in hybrid mode it also asked the direct engines a second time.
+- **fork** DuckDuckGo requests start at least 6 seconds apart (`WIGOLO_DDG_MIN_INTERVAL_MS`). A search, `research` or `agent` query with no slot within a few seconds goes on without it. A site search asks an engine a second time only when it found fewer than three pages.
+- **fork** A REST request over the in-flight cap waits up to 10 seconds for a slot before the 429 (`WIGOLO_SERVE_QUEUE_WAIT_MS`).
 - **fork** `research`, `agent`, `find_similar`, the one-shot CLI and the shell now share one direct engine pool, built from the core search roster. Engine rests, pacing, plugins and `WIGOLO_DISABLE_ENGINES` apply in all of them.
 - **fork** An engine that answers with `Retry-After` is not retried within the same search call.
 - **fork** Searches still running when `research` reaches its time limit are cancelled, and the last-resort browser search no longer runs past the search deadline.
 
 ### Fixed
+- **fork** A page that spells a model control token such as `<|im_start|>` no longer fails to load. Model cards often do.
+- **fork** When every engine behind the aggregator is blocked, the search is reported as failed, with the reasons, instead of as empty.
 - **fork** With `WIGOLO_EGRESS_PROXY_ENFORCES_SSRF=1`, search engines keep their browser session behind the proxy. They used to drop to a plain request there, which DuckDuckGo often answers with a challenge, resting the engine for ten minutes.
 - **fork** Search-result link validation checks every address, including each redirect, against the private-network guard and uses the configured egress proxy.
 - **fork** `extract` with `execution_mode: "stealth"` now checks the address before it opens a browser. It could open `file://` URLs and private hosts. The stealth browser also refuses a page that redirected to one.

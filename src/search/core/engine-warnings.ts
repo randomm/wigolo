@@ -62,7 +62,7 @@ const MISSING_KEY_PATTERN = /\b([A-Z][A-Z0-9_]+_API_KEY|GITHUB_TOKEN|BRAVE_API_K
  * precedence so a 401 from a configured-but-rejected key still surfaces
  * as `http_401` and the env-hint comes from the auth-hint table.
  */
-function classifyError(message: string | undefined): { code: string; httpStatus: number | null } {
+export function classifyError(message: string | undefined): { code: string; httpStatus: number | null } {
   if (typeof message !== 'string' || message.length === 0) {
     return { code: 'error', httpStatus: null };
   }
