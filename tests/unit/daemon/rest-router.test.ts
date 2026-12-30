@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { EventEmitter } from 'node:events';
+import { Readable } from 'node:stream';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { RestRouter } from '../../../src/daemon/rest/router.js';
 import type { Subsystems } from '../../../src/server.js';
@@ -43,6 +44,8 @@ function makeRes(): CapturedRes {
   let headers: Record<string, string> = {};
   const chunks: string[] = [];
   const res = {
+    once() { return this; },
+    off() { return this; },
     headersSent: false,
     writableEnded: false,
     writeHead(code: number, hdrs?: Record<string, string>) {
@@ -229,8 +232,33 @@ describe('RestRouter — auth ordering (stub route sits behind checks)', () => {
 });
 
 describe('RestRouter — concurrency', () => {
-  it('over-cap concurrent requests → 429 with Retry-After', async () => {
+  it('an over-cap request waits for a slot instead of failing', async () => {
     process.env.WIGOLO_SERVE_MAX_CONCURRENCY = '1';
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    vi.mocked(dispatchTool).mockImplementation(async () => {
+      await gate;
+      return { status: 200, body: { ok: true } };
+    });
+    const router = loopbackRouter();
+    // A real request buffers its body until it is read, as a queued one needs.
+    const request = () => Object.assign(Readable.from([Buffer.from(JSON.stringify({ url: 'https://example.com' }))]), {
+      method: 'POST', url: '/v1/fetch', headers: { host: '127.0.0.1:3333' },
+    }) as unknown as IncomingMessage;
+    const first = makeRes();
+    const second = makeRes();
+    const both = [router.handle(request(), first.res), router.handle(request(), second.res)];
+    await new Promise((r) => setTimeout(r, 20));
+    expect(vi.mocked(dispatchTool)).toHaveBeenCalledTimes(1);
+    release();
+    await Promise.all(both);
+    expect([first.get().status, second.get().status]).toEqual([200, 200]);
+    delete process.env.WIGOLO_SERVE_MAX_CONCURRENCY;
+  });
+
+  it('over-cap concurrent requests → 429 with Retry-After once the wait runs out', async () => {
+    process.env.WIGOLO_SERVE_MAX_CONCURRENCY = '1';
+    process.env.WIGOLO_SERVE_QUEUE_WAIT_MS = '10';
     // A dispatch that never settles until we release it.
     let release!: () => void;
     const gate = new Promise<void>((r) => { release = r; });
@@ -253,6 +281,7 @@ describe('RestRouter — concurrency', () => {
     release();
     await first;
     delete process.env.WIGOLO_SERVE_MAX_CONCURRENCY;
+    delete process.env.WIGOLO_SERVE_QUEUE_WAIT_MS;
   });
 
   it('slot is released after the handler settles (next request succeeds)', async () => {
@@ -271,6 +300,7 @@ describe('RestRouter — deadline', () => {
   it('slow dispatch → 504, slot stays held until late settle, late settle does not double-write', async () => {
     process.env.WIGOLO_SERVE_MAX_CONCURRENCY = '1';
     process.env.WIGOLO_SERVE_TIMEOUT_SCALE = '0.0001'; // ~6ms for a 60s route
+    process.env.WIGOLO_SERVE_QUEUE_WAIT_MS = '10';
     let release!: () => void;
     const gate = new Promise<void>((r) => { release = r; });
     vi.mocked(dispatchTool).mockImplementation(async () => {
@@ -294,5 +324,6 @@ describe('RestRouter — deadline', () => {
 
     delete process.env.WIGOLO_SERVE_MAX_CONCURRENCY;
     delete process.env.WIGOLO_SERVE_TIMEOUT_SCALE;
+    delete process.env.WIGOLO_SERVE_QUEUE_WAIT_MS;
   });
 });

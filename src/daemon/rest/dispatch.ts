@@ -135,7 +135,7 @@ async function dispatchSearch(input: SearchInput, ctx: DispatchContext): Promise
     const { hint: _hint, ...data } = r.data as typeof r.data & { hint?: string };
     return {
       status: remap,
-      body: { ...data, ...errorEnvelope(r.data.reason ?? 'search_failed', searchFailedSentence(r.data.reason), { stage: 'search' }) },
+      body: { ...data, ...errorEnvelope(r.data.reason ?? 'search_failed', searchFailedSentence(r.data.reason), { stage: 'search', hint: r.data.next_step }) },
     };
   }
   if (remap !== null) {

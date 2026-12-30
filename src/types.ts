@@ -725,6 +725,10 @@ export interface SearchOutput {
    * `"include_domains_over_filter+top1_high_score_low_overlap"`); the
    * result merges core + searxng via RRF. Absent on `core`/`searxng` paths. */
   fallback_signal?: string | null;
+  /** fork: on a failed search, which engines are blocked and what to do instead. */
+  next_step?: string;
+  /** fork: on a failed search, seconds until the first blocked engine is asked again. */
+  retry_after_seconds?: number;
   /** Advice for the caller: an ultra-fast cache miss, page text missing
    * from the cache, or a deprecated parameter. */
   notice?: string;

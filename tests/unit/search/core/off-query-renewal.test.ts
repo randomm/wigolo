@@ -1,8 +1,12 @@
-import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished, beforeAll, afterAll } from 'vitest';
 import { getDatabase, initDatabase, closeDatabase } from '../../../../src/cache/db.js';
 import type { SamplingCapableServer } from '../../../../src/search/sampling.js';
 import type { EngineEntry } from '../../../../src/search/core/engine-base.js';
 import { makeFakeBackend } from '../../../helpers/fake-tls-session.js';
+
+// fork: generated suffix variants are opt-in; this file covers them switched on.
+beforeAll(() => { vi.stubEnv('WIGOLO_QUERY_EXPAND_VARIANTS', '5'); });
+afterAll(() => { vi.unstubAllEnvs(); });
 
 // The real Bing adapter, on a fake session backend, is the only engine in the
 // general and docs rosters, so each search shows exactly what Bing's session did.

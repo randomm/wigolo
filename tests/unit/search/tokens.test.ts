@@ -15,6 +15,16 @@ describe('countTokens', () => {
   });
 });
 
+describe('text that spells a model control token', () => {
+  // Model cards and chat-template docs contain these; the page is still a page.
+  it.each(['<|im_start|>', '<|im_end|>', '<|endoftext|>'])('%s is counted and cut as plain text', (token) => {
+    const text = `Template: ${token}user hello. `.repeat(40);
+    expect(countTokens(text)).toBeGreaterThan(40);
+    expect(truncateByTokens(text, 60)).toMatch(/content truncated\]$/);
+    expect(truncateByTokens(token, 100)).toBe(token);
+  });
+});
+
 describe('truncateByTokens', () => {
   it('returns input unchanged when under budget', () => {
     const text = 'one two three four five';

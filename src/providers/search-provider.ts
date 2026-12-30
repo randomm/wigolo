@@ -35,6 +35,8 @@ export interface SearchContext {
   /** Core search skips its last-resort browser lane: the caller has its own
    * fallback ready. */
   skipLastResort?: boolean;
+  /** fork: filled by the fallback provider with each engine call that failed. */
+  engineFailures?: Array<{ engine: string; message: string }>;
 }
 
 export interface SearchProvider {

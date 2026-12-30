@@ -125,6 +125,9 @@ at the TEI root — no `/v1`). Upstream ships only the Cohere-shaped contract.
 | `src/server/tool-schemas.ts`, `sdks/` | schemas and SDK manifests match what the server accepts | drift | high: upstream edits these every release |
 | `src/search/validator.ts`, `src/fetch/redirect-headers.ts` (new), `src/fetch/{http-client,tls-tier}.ts` | guarded link validation; all credential headers dropped on cross-origin redirects | private-network requests and leaked `Authorization` headers | medium |
 | `src/tools/{extract,crawl}.ts`, `src/fetch/playwright-tier.ts`, `src/crawl/sitemap-first.ts` | target guard on stealth extract, on the stealth browser's landing page and on every crawled URL; sitemap recursion bounded | stealth extract could open local files; a sitemap could name private hosts | medium |
+| `src/search/{site-operator,failure-advice}.ts` (new), `src/tools/search.ts` | `site:` lifted into the domain filters; `next_step` / `retry_after_seconds` on a search without results | most fallback engines ignore `site:`; agents reworded and resent failed searches, which kept engines blocked | low: both hang off the thin `handleSearch` |
+| `src/search/{multi-query,searxng}.ts`, `src/search/hybrid/router.ts`, `src/search/core/verticals/general.ts` | one fallback request per query, sidecar only; the sidecar's blocked engines are reported; DuckDuckGo spaced 6 s | the fallback sent up to ten requests per search and got every engine blocked | medium: four upstream test files switch the variants back on |
+| `src/search/status.ts`, `src/server.ts`, `src/daemon/rest/{limits,router,errors}.ts` | failed searches and dead pages are MCP results, not tool errors; short queue before a 429 | agent hosts pause a server after a few tool errors | medium |
 
 In-flight HTTP engine requests are deliberately not aborted at the pool's soft
 deadline: their own timeout bounds them, and the real outcome feeds the health ledger.

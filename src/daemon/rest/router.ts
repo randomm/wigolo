@@ -24,6 +24,7 @@ import {
   readJsonBodyCapped,
   BodyTooLargeError,
   ConcurrencySlots,
+  queueWaitMs,
 } from './limits.js';
 import { validateInput } from './validate.js';
 import { dispatchTool, type DispatchContext } from './dispatch.js';
@@ -205,8 +206,13 @@ export class RestRouter {
     label: string,
     work: (releaseSlot: () => void) => Promise<void>,
   ): Promise<void> {
-    if (!this.slots.tryAcquire()) {
-      this.sendError(res, tooManyRequests());
+    const gone = new AbortController();
+    const onClose = (): void => gone.abort();
+    res.once('close', onClose);
+    const acquired = await this.slots.acquire(queueWaitMs(), gone.signal);
+    res.off('close', onClose);
+    if (!acquired) {
+      if (!gone.signal.aborted) this.sendError(res, tooManyRequests());
       return;
     }
     let slotReleased = false;

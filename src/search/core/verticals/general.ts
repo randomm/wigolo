@@ -11,6 +11,7 @@ import {
   registerEngineMinInterval,
   MARGINALIA_MIN_INTERVAL_MS,
   MWMBL_MIN_INTERVAL_MS,
+  duckDuckGoMinIntervalMs,
   type EngineEntry,
 } from '../engine-base.js';
 import { getConfig, filterDisabledEngines } from '../../../config.js';
@@ -21,6 +22,9 @@ import { getPluginEngineEntries } from '../plugin-engines.js';
 // before the pool deadline is skipped.
 registerEngineMinInterval('marginalia', MARGINALIA_MIN_INTERVAL_MS);
 registerEngineMinInterval('mwmbl', MWMBL_MIN_INTERVAL_MS);
+// fork: DuckDuckGo answers a burst with a challenge and then blocks for ten
+// minutes or more. A search with no slot in time goes on without it.
+registerEngineMinInterval('duckduckgo', duckDuckGoMinIntervalMs());
 
 // Pool diversity matters more than weight precision: every additional
 // independent lexical signal dilutes single-engine brand collisions (Bing's

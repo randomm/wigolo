@@ -1,5 +1,5 @@
 import { HybridSearchProvider } from '../../../../src/search/hybrid/router.js';
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi, beforeAll, afterAll } from 'vitest';
 import { initDatabase, closeDatabase } from '../../../../src/cache/db.js';
 import {
   buildSearchCacheKey,
@@ -11,6 +11,10 @@ import type {
 } from '../../../../src/types.js';
 import type { SearchContext } from '../../../../src/providers/search-provider.js';
 import { getConfig } from '../../../../src/config.js';
+
+// fork: generated suffix variants are opt-in; this file covers them switched on.
+beforeAll(() => { vi.stubEnv('WIGOLO_QUERY_EXPAND_VARIANTS', '5'); });
+afterAll(() => { vi.unstubAllEnvs(); });
 
 vi.mock('../../../../src/search/core/orchestrator.js', () => ({
   runV1Search: vi.fn().mockResolvedValue({

@@ -219,6 +219,14 @@ export const ARXIV_MIN_INTERVAL_MS = 3_000;
  * queries never reach it closer than this. */
 export const MWMBL_MIN_INTERVAL_MS = 2_000;
 
+/** fork: DuckDuckGo's minimum gap. In production most blocks followed four or
+ * more requests within seconds. `WIGOLO_DDG_MIN_INTERVAL_MS` overrides. */
+const DDG_MIN_INTERVAL_MS = 6_000;
+export function duckDuckGoMinIntervalMs(raw = process.env.WIGOLO_DDG_MIN_INTERVAL_MS): number {
+  const n = Number(raw);
+  return raw && Number.isInteger(n) && n >= ENGINE_PACE_MIN_GAP_MS ? n : DDG_MIN_INTERVAL_MS;
+}
+
 /** Name-keyed minimum gaps for rate-limit-prone engines. NOT cleared by
  * resetBreakers — it is static config, not per-run state. */
 const engineMinIntervals = new Map<string, number>();

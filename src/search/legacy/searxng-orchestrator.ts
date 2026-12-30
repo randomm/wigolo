@@ -365,7 +365,7 @@ async function runLegacyBatch(input: SearchInput, ctx: SearchContext, errors: st
     const checkSuffixes = autoExpanded && !input.exact_match && !ctx.deferResultFilter &&
       hasGeneratedSuffix(normalizedQueries);
     const directUrls = new Set<string>();
-    const { results: rawResults, enginesUsed, errors: batchErrors, attempted } = await fanOutSearch(
+    const { results: rawResults, enginesUsed, errors: batchErrors, attempted, failures } = await fanOutSearch(
       normalizedQueries,
       mode === 'cache' ? activeEngines.slice(0, 1) : activeEngines,
       {
@@ -386,6 +386,7 @@ async function runLegacyBatch(input: SearchInput, ctx: SearchContext, errors: st
     );
 
     errors.push(...batchErrors);
+    ctx.engineFailures?.push(...(failures ?? []));
 
     const filterTargetMq = (input.language ?? 'en').slice(0, 2).toLowerCase();
     const filteredMq = filterByLanguageWithFallback(rawResults, {

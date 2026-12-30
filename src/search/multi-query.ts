@@ -3,6 +3,7 @@ import type { MergedSearchResult } from './dedup.js';
 import { latinOnly, markDispatch } from './bing-script.js';
 import { normalizeUrl } from '../cache/store.js';
 import { getConfig } from '../config.js';
+import { SEARCH_ENGINE_DEADLINE_MS } from './core/engine-base.js';
 import { createLogger } from '../logger.js';
 
 const log = createLogger('search');
@@ -58,6 +59,8 @@ export interface FanOutResult {
   errors: string[];
   /** Engines dispatched (after the per-query engine cap). */
   attempted: number;
+  /** fork: the same failures as `errors`, without the query text. */
+  failures?: Array<{ engine: string; message: string }>;
 }
 
 export async function fanOutSearch(
@@ -68,6 +71,7 @@ export async function fanOutSearch(
   const allResults: RawSearchResult[] = [];
   const enginesUsed = new Set<string>();
   const errors: string[] = [];
+  const failures: Array<{ engine: string; message: string }> = [];
   let attempted = 0;
 
   if (queries.length === 0 || engines.length === 0) {
@@ -112,9 +116,12 @@ export async function fanOutSearch(
 
     for (let i = 0; i < tasks.length; i += concurrency) {
       const batch = tasks.slice(i, i + concurrency);
+      // fork: a paced engine without a free slot in time is skipped. With no
+      // deadline each queued request would hold the whole batch for its gap.
+      const batchOptions = { ...engineOptions, deadlineAt: Date.now() + SEARCH_ENGINE_DEADLINE_MS };
       const promises = batch.map(async ({ engine, query }) => {
         try {
-          const results = await engine.search(query, engineOptions);
+          const results = await engine.search(query, batchOptions);
           for (const r of results) {
             options.onResult?.(query, r);
             allResults.push(markDispatch(r, latinOnly(query)));
@@ -128,6 +135,7 @@ export async function fanOutSearch(
             error: msg,
           });
           errors.push(`${engine.name}(${query}): ${msg}`);
+          failures.push({ engine: engine.name, message: msg });
         }
       });
 
@@ -139,6 +147,7 @@ export async function fanOutSearch(
       enginesUsed: [...enginesUsed],
       errors,
       attempted,
+      failures,
     };
   } catch (err) {
     log.error('fanOutSearch failed', { error: String(err) });
@@ -281,14 +290,16 @@ export function decomposeMultiHop(query: string): string[] | null {
   return null;
 }
 
+// fork: one request per query by default (upstream: 5). The suffix variants
+// multiplied every fallback search by five, and engines answered with blocks.
 export function expandQueryHeuristic(query: string): string[] {
-  const max = Math.max(1, parseInt(process.env.WIGOLO_QUERY_EXPAND_VARIANTS || '5', 10));
+  const max = Math.max(1, parseInt(process.env.WIGOLO_QUERY_EXPAND_VARIANTS || '1', 10));
   const trimmed = query.trim();
 
   if (COMPARE_INTRO.test(trimmed) || /,.+,.+\band\b/.test(trimmed)) {
     const parts = decomposeMultiHop(trimmed);
     if (parts && parts.length >= 2) {
-      const cap = Math.max(max, parts.length);
+      const cap = Math.max(max, parts.length + 1);
       const out = [trimmed, ...parts];
       return [...new Set(out)].slice(0, cap);
     }

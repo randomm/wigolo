@@ -47,6 +47,8 @@ wigolo config --cleanup cache              # cache|embeddings|models|browser|sea
 | `WIGOLO_RSS_FEEDS` | unset | Comma-separated feed URLs mixed into news-category results. |
 | `WIGOLO_MULTI_QUERY_MAX` | `10` | Cap on query variants accepted in one array-query search. |
 | `WIGOLO_MULTI_QUERY_CONCURRENCY` | `5` | How many variants dispatch in parallel. |
+| `WIGOLO_DDG_MIN_INTERVAL_MS` | `6000` | **fork** — minimum gap between two DuckDuckGo requests (at least 250). A search with no free slot in time goes on without DuckDuckGo, which blocks clients that send bursts. |
+| `WIGOLO_QUERY_EXPAND_VARIANTS` | `1` | **fork** (upstream: `5`) — how many queries the aggregator backend sends for one search. Above `1` it adds `guide`, `tutorial`, `examples` and `best practices` variants. A comparison always sends each of its parts. |
 | `WIGOLO_DISABLE_ENGINES` | unset | **fork** — comma-separated engine names removed from every roster, including plugin-loaded engines and opt-in engines. Takes precedence over `search_engines`: a disabled engine cannot be named back in. Also settable as `disabledEngines` in `config.json`. |
 
 What the backends mean:
@@ -211,6 +213,7 @@ Per-call `force_refresh: true` skips these and the tiers below and goes to the n
 | `WIGOLO_SERVE_ALLOW_LOCAL_TARGETS` | unset | `1` lets a remote-exposed daemon fetch loopback/localhost URLs (blocked by default). |
 | `WIGOLO_SERVE_MAX_BODY_BYTES` | `1 MiB` (5 MiB for diff/extract) | Request-body cap. |
 | `WIGOLO_SERVE_MAX_CONCURRENCY` | `16` | In-flight request cap on `/v1`. |
+| `WIGOLO_SERVE_QUEUE_WAIT_MS` | `10000` | **fork** — how long a request over the cap waits for a slot before it gets a 429. At most 64 requests wait at once. `0` refuses at once. The wait comes on top of the route deadline. |
 | `WIGOLO_SERVE_TIMEOUT_SCALE` | `1` | Multiplier on per-route response deadlines. |
 | `WIGOLO_SERVE_REQUEST_TIMEOUT_MS` | `120000` | Whole-request timeout (slow-client guard). |
 | `WIGOLO_SERVE_HEADERS_TIMEOUT_MS` | `60000` | Header-receipt timeout. |
