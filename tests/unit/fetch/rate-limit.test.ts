@@ -116,6 +116,8 @@ describe('HTTP 429 is a rate limit, not a failure of the host or a bot wall', ()
         return { url: u, finalUrl: u, html: PAGE, contentType: 'text/html', statusCode: 200, headers: {} };
       } },
       browserPool: { fetchWithBrowser: browser } as unknown as BrowserPoolInterface,
+      // Stealth goes on to the browser with a thin page: never to a real one here.
+      browserAcquirer: { ensureBrowser: async () => 'unavailable' } as unknown as BrowserAcquirer,
       pdfProbe: async () => false,
     });
     recordBackoff('127.0.0.1', Date.now() + 600);
