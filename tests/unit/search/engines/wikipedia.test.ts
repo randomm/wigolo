@@ -132,4 +132,15 @@ describe('WikipediaEngine', () => {
     expect(asked).toHaveLength(1);
     resetBreakers();
   });
+
+  it('takes no slot for a search that leaves Wikipedia out', async () => {
+    resetBreakers();
+    _resetGeneralEnginesForTest();
+    const entry = getGeneralEngines().find((e) => e.engine.name === 'wikipedia')!;
+    expect(await entry.engine.search('one site:docs.example.com', { deadlineAt: Date.now() + 2_500 })).toEqual([]);
+    expect(await entry.engine.search('two', { includeDomains: ['docs.example.com'], deadlineAt: Date.now() + 2_500 })).toEqual([]);
+    await entry.engine.search('three', { deadlineAt: Date.now() + 2_500 });
+    expect(asked).toHaveLength(1);
+    resetBreakers();
+  });
 });

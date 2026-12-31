@@ -68,6 +68,10 @@ function articleUrl(host: string, title: string): string {
 export class WikipediaEngine implements SearchEngine {
   name = 'wikipedia';
 
+  asksNothing(query: string, options: SearchEngineOptions = {}): boolean {
+    return planRequest(query, options) === null;
+  }
+
   async search(query: string, options: SearchEngineOptions = {}): Promise<RawSearchResult[]> {
     const timeoutMs = options.timeoutMs ?? 10000;
     const maxResults = options.maxResults ?? 10;

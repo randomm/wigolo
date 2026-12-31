@@ -135,7 +135,9 @@ export interface EngineOutcome {
   timedOut?: boolean;
   /** True when the engine was still in flight once the pool had enough (see
    * {@link RunEnginesOptions.enough}) and its grace period ended. Not a
-   * failure: its request keeps running, but the search did not wait for it. */
+   * failure: its request keeps running, but the search did not wait for it.
+   * fork: also set, with `paced`, for an engine that covers part of the web and
+   * had no slot free at once: no request was sent. */
   notAwaited?: boolean;
   /** True when the engine's results were dropped by the off-query set check. */
   offQuery?: boolean;
@@ -469,6 +471,8 @@ export function wrapWithRetryAndBreaker(
     name: engine.name,
     ...(engine.onOffQuery ? { onOffQuery: engine.onOffQuery.bind(engine) } : {}),
     async search(query: string, options?: SearchEngineOptions): Promise<RawSearchResult[]> {
+      if (engine.asksNothing?.(query, options)) return [];
+
       // A resting engine is skipped before any request or wait. The rest may
       // have been recorded by another process (an earlier CLI call, the daemon).
       const restMs = restRemainingMs(engine.name);
@@ -485,7 +489,8 @@ export function wrapWithRetryAndBreaker(
         // failure before it stands.
         const now = Date.now();
         const backoffMs = attempt === 1 ? 0 : Math.min(RETRY_BACKOFF_BASE_MS * 3 ** (attempt - 2), MAX_RETRY_BACKOFF_MS);
-        const taken = takePaceSlot(engine.name, minGapMs, deadlineAt, now, now + backoffMs);
+        const slotDeadline = options?.noPaceWait ? now + 1 : deadlineAt;
+        const taken = takePaceSlot(engine.name, minGapMs, slotDeadline, now, now + backoffMs);
         if (!taken) {
           if (attempt === 1) throw new ThrottledError(engine.name, nextSlotWaitMs(engine.name, now));
           break;
@@ -505,7 +510,7 @@ export function wrapWithRetryAndBreaker(
           const shortMs = gapShortMs(engine.name, minGapMs, sendAt);
           if (shortMs <= 0) break;
           // A wait that cannot end before the deadline would only hold a timer.
-          if (deadlineAt !== undefined && sendAt + shortMs >= deadlineAt) {
+          if (options?.noPaceWait || (deadlineAt !== undefined && sendAt + shortMs >= deadlineAt)) {
             late = true;
             break;
           }
@@ -628,8 +633,11 @@ export async function runEnginesParallel(
     // Aborted on a cut, so a request still waiting for its paced slot is not
     // sent after the search stopped waiting for it.
     const stop = enough ? new AbortController() : undefined;
-    const engineOptions = budget === undefined && !stop ? options : {
+    // fork: an engine that covers part of the web waits for no slot, unless it is all there is.
+    const noPaceWait = entry.partialIndex === true && entries.some((e) => !e.partialIndex);
+    const engineOptions = budget === undefined && !stop && !noPaceWait ? options : {
       ...options,
+      ...(noPaceWait ? { noPaceWait } : {}),
       ...(budget === undefined
         ? {}
         : { deadlineAt: start + budget - Math.min(ENGINE_PACE_SEND_MARGIN_MS, budget / 2) }),
@@ -662,7 +670,7 @@ export async function runEnginesParallel(
                   skipped: true,
                   cooldownRemainingMs: err.cooldownRemainingMs,
                   ...(err.reason ? { restReason: err.reason } : {}),
-                  ...(err instanceof ThrottledError ? { paced: true } : {}),
+                  ...(err instanceof ThrottledError ? { paced: true, ...(noPaceWait ? { notAwaited: true } : {}) } : {}),
                 }
               : dispatch.transport === 'degraded'
                 ? { transport: 'degraded' as const }

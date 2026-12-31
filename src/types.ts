@@ -558,7 +558,8 @@ export interface EngineTelemetry {
    * request was not sent because the engine's next paced slot came too late
    * in the search's time budget (the engine did not fail), 'not_needed' when
    * the search stopped waiting for it because engines from two index families
-   * already agreed (the engine did not fail), or 'breaker_open' for a rest with
+   * already agreed, or because an engine that covers part of the web was not
+   * free at once (the engine did not fail), or 'breaker_open' for a rest with
    * no recorded reason. Only set when skipped. */
   reason?: 'breaker_open' | 'paced' | 'not_needed' | 'challenge' | 'rate-limit' | 'timeout' | 'error';
   /** Rest (or time until the next paced slot) in ms. Only set when skipped. */
@@ -1096,11 +1097,17 @@ export interface SearchEngineOptions {
   /** Aborted once the engine pool stops waiting for this engine. A request
    * still waiting for its paced slot is then not sent and the slot is freed. */
   signal?: AbortSignal;
+  /** fork: send now or not at all. Set by the engine pool for an engine that
+   * covers part of the web, so its spacing never holds up the web engines. */
+  noPaceWait?: boolean;
 }
 
 export interface SearchEngine {
   name: string;
   search(query: string, options?: SearchEngineOptions): Promise<RawSearchResult[]>;
+  /** fork: true when search() would answer with nothing and send no request.
+   * Asked before a paced slot is taken, so such a call uses none. */
+  asksNothing?(query: string, options?: SearchEngineOptions): boolean;
   /** Receives the dropped array from search(). Return true when the state
    * that produced it was discarded, consuming this search's one renewal. */
   onOffQuery?(answer: RawSearchResult[]): boolean;

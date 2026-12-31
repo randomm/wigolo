@@ -13,7 +13,10 @@ export interface EngineCounts {
 // and without counts (cache hit, cache-only miss) has no failed engine.
 export function engineCountsFromTelemetry(data: Pick<SearchOutput, 'engine_telemetry'>): EngineCounts {
   const telemetry = data.engine_telemetry ?? [];
-  return { total: telemetry.length, failed: telemetry.filter((t) => t.outcome !== 'ok' && t.reason !== 'not_needed').length };
+  // fork: nor does it count as one that ran, or a pool where every other engine
+  // failed would not say so.
+  const ran = telemetry.filter((t) => t.reason !== 'not_needed');
+  return { total: ran.length, failed: ran.filter((t) => t.outcome !== 'ok').length };
 }
 
 // ok: results, no engine failed. partial: results, some engine failed.
