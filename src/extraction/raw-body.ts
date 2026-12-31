@@ -193,6 +193,6 @@ export function wasMangledRow(url: string, bodyStart: string): boolean {
 const HTML_EXTRACTORS = new Set(['defuddle', 'readability', 'turndown']);
 
 /** `wasMangledRow` for a row as the cache returns it. */
-export function isMangledRow(row: Pick<CachedContent, 'url' | 'rawHtml' | 'extractorUsed'>): boolean {
-  return HTML_EXTRACTORS.has(row.extractorUsed) && wasMangledRow(row.url, (row.rawHtml ?? '').slice(0, 4096));
+export function isMangledRow(row: Pick<CachedContent, 'url' | 'rawHtml' | 'extractorUsed' | 'rawBodies'>): boolean {
+  return !row.rawBodies && HTML_EXTRACTORS.has(row.extractorUsed) && wasMangledRow(row.url, (row.rawHtml ?? '').slice(0, 4096));
 }

@@ -381,6 +381,8 @@ export interface CachedContent {
    * to hash identically.
    */
   httpStatus?: number | null;
+  /** fork: written since text bodies are cached as served, so never damaged. */
+  rawBodies?: boolean;
   /**
    * Render-completeness label captured at fetch time (browser tier only).
    * Absent on rows persisted before migration 009 added the columns, and on

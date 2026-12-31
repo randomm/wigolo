@@ -3,6 +3,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { resetConfig } from '../../src/config.js';
 import { initDatabase, closeDatabase, getDatabase } from '../../src/cache/db.js';
 import { getCachedContent } from '../../src/cache/store.js';
+import { applyMigrations } from '../../src/cache/migrations/runner.js';
 import { lookupEnrichmentCache } from '../../src/search/enrich-cache.js';
 import { httpFetch } from '../../src/fetch/http-client.js';
 import { SmartRouter, type BrowserPoolInterface } from '../../src/fetch/router.js';
@@ -136,6 +137,32 @@ describe('integration: machine-readable bodies', () => {
       const page = await fetchPage({ url: `${base}/tool.py`, mode: 'cache' });
       expect(page).toMatchObject({ cached: true, markdown: 'def a\\_b(): pass' });
       expect(page.warning).toMatch(/line breaks/);
+    });
+
+    it('do not include a page this version wrote, whatever it looks like', async () => {
+      for (const [contentType, body] of [['text/html', JSON.stringify({ a_b: 'word '.repeat(60) })], ['text/html', 'Plain words '.repeat(30)], ['', 'plain words '.repeat(30)]]) {
+        type = contentType;
+        json = body;
+        const url = `${base}/odd${contentType.length}${body.length}`;
+        await fetchPage({ url });
+        getDatabase().prepare('UPDATE url_cache SET embedding_model = ? WHERE url = ?').run('m', url);
+        expect((await fetchPage({ url })).cached).toBe(true);
+        const cacheOnly = await fetchPage({ url, mode: 'cache' });
+        expect(cacheOnly.warning).toBeUndefined();
+        await fetchPage({ url, force_refresh: true });
+        expect((await fetchPage({ url })).cached).toBe(true);
+      }
+    });
+
+    it('are recognised after the marker column is added to an existing cache', () => {
+      const db = getDatabase();
+      db.exec('ALTER TABLE url_cache DROP COLUMN fork_raw_bodies');
+      db.prepare("DELETE FROM schema_migrations WHERE name = 'fork-001-raw-bodies-marker'").run();
+      addRow('api', '{"a_b":1}', 'turndown');
+      applyMigrations(db, { vecLoaded: false });
+      applyMigrations(db, { vecLoaded: false });
+      expect(getCachedContent(`${base}/api`)).toBeNull();
+      expect(getCachedContent(`${base}/api`, { allowMangled: true })).not.toBeNull();
     });
 
     it('do not include HTML, PDF, plugin or new rows', () => {
