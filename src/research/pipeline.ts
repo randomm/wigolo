@@ -30,6 +30,7 @@ import type {
   Citation,
 } from '../types.js';
 import type { SmartRouter } from '../fetch/router.js';
+import { throwIfStageError } from '../fetch/error-describe.js';
 
 const log = createLogger('research');
 
@@ -461,7 +462,7 @@ async function fetchSources(
       const fetchAbort = new AbortController();
       let timer: ReturnType<typeof setTimeout> | undefined;
       const raw = await Promise.race([
-        router.fetch(result.url, { renderJs: 'auto', signal: fetchAbort.signal }),
+        router.fetch(result.url, { renderJs: 'auto', signal: fetchAbort.signal, waitForHost: true }),
         new Promise<never>((_, reject) => {
           timer = setTimeout(() => {
             reject(new Error('fetch timeout'));
@@ -469,6 +470,7 @@ async function fetchSources(
           }, 15000);
         }),
       ]).finally(() => clearTimeout(timer));
+      throwIfStageError(raw); // fork
 
       const extractor = await getExtractProvider();
       const extraction = await extractor.extract(raw.html, raw.finalUrl, {

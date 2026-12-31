@@ -44,7 +44,7 @@ describe('fetch surfaces HTTP errors for plain-text endpoints', () => {
   it('still extracts HTML 404 landing pages (those often have useful content)', async () => {
     const router = makeRouter({
       statusCode: 404,
-      html: '<html><body><h1>Page not found</h1><p>Try the docs index.</p></body></html>',
+      html: '<html><body><h1>Page not found</h1><p>' + 'Try the docs index. '.repeat(15) + '</p></body></html>', // fork: long enough to stay a page
       contentType: 'text/html',
     });
     const result = await handleFetch(

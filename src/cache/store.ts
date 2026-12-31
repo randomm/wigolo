@@ -3,6 +3,7 @@ import { getDatabase } from './db.js';
 import { getConfig } from '../config.js';
 import { createLogger } from '../logger.js';
 import { normaliseEngineList } from '../util/engine-list.js';
+import { isMangledRow } from '../extraction/raw-body.js'; // fork: raw bodies
 import type { RawFetchResult, ExtractionResult, CachedContent, SearchResultItem, CacheStats, ContentCompleteness } from '../types.js';
 
 const log = createLogger('cache');
@@ -117,13 +118,15 @@ export function cacheContent(
         url, normalized_url, title, markdown, raw_html,
         metadata, links, images, fetch_method, extractor_used,
         content_hash, fetched_at, expires_at, http_status,
-        content_completeness_level, content_completeness_reason, content_completeness_settled_by
+        content_completeness_level, content_completeness_reason, content_completeness_settled_by,
+        fork_raw_bodies
       )
       VALUES (
         @url, @normalizedUrl, @title, @markdown, @rawHtml,
         @metadata, @links, @images, @fetchMethod, @extractorUsed,
         @contentHash, @fetchedAt, @expiresAt, @httpStatus,
-        @completenessLevel, @completenessReason, @completenessSettledBy
+        @completenessLevel, @completenessReason, @completenessSettledBy,
+        1
       )
     `);
 
@@ -188,6 +191,7 @@ interface DbRow {
   content_completeness_level?: string | null;
   content_completeness_reason?: string | null;
   content_completeness_settled_by?: string | null;
+  fork_raw_bodies?: number | null; // fork: null on rows that may hold damaged text
 }
 
 function rowToCachedContent(row: DbRow): CachedContent {
@@ -218,11 +222,14 @@ function rowToCachedContent(row: DbRow): CachedContent {
     fetchedAt: row.fetched_at,
     expiresAt: row.expires_at,
     httpStatus: row.http_status ?? null,
+    ...(row.fork_raw_bodies ? { rawBodies: true } : {}), // fork
     ...(contentCompleteness ? { contentCompleteness } : {}),
   };
 }
 
-export function getCachedContent(url: string): CachedContent | null {
+// fork: an older row whose text the HTML extractor damaged is a miss, so the page is
+// read again. `allowMangled` returns it all the same, for a cache-only read.
+export function getCachedContent(url: string, opts: { allowMangled?: boolean } = {}): CachedContent | null {
   const db = getDatabase();
   const normalizedUrl = normalizeUrl(url);
 
@@ -230,7 +237,8 @@ export function getCachedContent(url: string): CachedContent | null {
     SELECT * FROM url_cache WHERE url = ? OR normalized_url = ? LIMIT 1
   `).get(url, normalizedUrl) as DbRow | undefined;
 
-  return row ? rowToCachedContent(row) : null;
+  const cached = row ? rowToCachedContent(row) : null;
+  return cached && !opts.allowMangled && isMangledRow(cached) ? null : cached;
 }
 
 // fork: diff content_hash lookup selects the newest cached full-body row.

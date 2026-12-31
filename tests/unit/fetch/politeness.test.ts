@@ -42,6 +42,12 @@ describe('parseRetryAfter', () => {
   });
 });
 
+describe('fork: a Retry-After too large to be a number of seconds', () => {
+  it.each(['9'.repeat(400), '9'.repeat(30)])('counts as none', (value) => {
+    expect(parseRetryAfter(value, 0)).toBeNull();
+  });
+});
+
 describe('clampBackoffMs', () => {
   it('caps an absurd 99999s value at MAX_BACKOFF_MS (300s)', () => {
     expect(clampBackoffMs(99_999_000)).toBe(MAX_BACKOFF_MS);
@@ -58,7 +64,7 @@ describe('clampBackoffMs', () => {
 });
 
 describe('DEFAULT_BACKOFF_MS', () => {
-  it('is 60 seconds', () => {
-    expect(DEFAULT_BACKOFF_MS).toBe(60_000);
+  it('is 5 seconds', () => { // fork: upstream has 60
+    expect(DEFAULT_BACKOFF_MS).toBe(5_000);
   });
 });

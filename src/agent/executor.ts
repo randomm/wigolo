@@ -12,6 +12,7 @@ import { guardFetchUrl } from '../watch/ssrf.js';
 import type { AgentPlan } from './planner.js';
 import type { AgentSource, AgentStep, SearchEngine, RawSearchResult, RawFetchResult } from '../types.js';
 import type { SmartRouter } from '../fetch/router.js';
+import { throwIfStageError } from '../fetch/error-describe.js';
 
 const log = createLogger('agent');
 
@@ -322,7 +323,7 @@ async function fetchWithTimeout(
         controller.abort();
       }, timeoutMs);
     });
-    const fetched = router.fetch(url, { renderJs: 'auto', signal: controller.signal });
+    const fetched = router.fetch(url, { renderJs: 'auto', signal: controller.signal, waitForHost: true });
     // The timer may win the race; the aborted fetch then rejects with no awaiter.
     fetched.catch(() => {});
     return await Promise.race([fetched, timedOut]);
@@ -385,6 +386,7 @@ async function fetchPages(
       const fetchTimeout = Math.min(FETCH_TIMEOUT_MS, Math.max(timeRemaining, 1000));
 
       const raw = await fetchWithTimeout(router, url, fetchTimeout);
+      throwIfStageError(raw); // fork
 
       const extractor = await getExtractProvider();
       const extraction = await extractor.extract(raw.html, raw.finalUrl, {

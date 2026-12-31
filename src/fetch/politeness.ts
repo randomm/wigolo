@@ -5,8 +5,14 @@
  * re-hammering a host that is actively refusing us.
  */
 
-/** Backoff applied to a 429 that carries no parseable Retry-After header. */
-export const DEFAULT_BACKOFF_MS = 60_000;
+import type { StageError } from '../types.js';
+
+/**
+ * Backoff applied to a 429 that carries no parseable Retry-After header.
+ * fork: 5 s, not 60, because agents read several pages of a host at once and one
+ * stray 429 would fail them all. The router doubles it while the refusals go on.
+ */
+export const DEFAULT_BACKOFF_MS = 5_000;
 
 /**
  * Upper bound on any backoff window. A hostile or absurd Retry-After
@@ -29,7 +35,8 @@ export function parseRetryAfter(headerValue: string | undefined, nowMs: number):
 
   // delta-seconds: a run of digits with no other characters.
   if (/^\d+$/.test(trimmed)) {
-    return Number(trimmed) * 1000;
+    const ms = Number(trimmed) * 1000;
+    return Number.isSafeInteger(ms) ? ms : null; // fork: not a real number of seconds
   }
 
   // A bare number that is not pure digits (signed / decimal) is not a valid
@@ -41,6 +48,25 @@ export function parseRetryAfter(headerValue: string | undefined, nowMs: number):
   const parsed = Date.parse(trimmed);
   if (Number.isNaN(parsed)) return null;
   return Math.max(0, parsed - nowMs);
+}
+
+/**
+ * fork: the stage error for a 429. It names the wait the site asked for, uncut
+ * by MAX_BACKOFF_MS, because the agent can act on the real number. When the site
+ * named none, `defaultMs` is the wait the router chose.
+ */
+export function rateLimitError(host: string, headers: Record<string, string>, defaultMs: number): StageError {
+  const askedMs = parseRetryAfter(headers['retry-after'], Date.now());
+  const seconds = Math.max(1, Math.ceil((askedMs ?? defaultMs) / 1000));
+  return {
+    error: 'http_429',
+    error_reason: `HTTP 429: ${host} is limiting requests`
+      + (askedMs === null ? '' : ` and asked for a pause of ${seconds} seconds`),
+    stage: 'fetch',
+    hint: `Wait ${seconds} seconds before fetching from ${host} again, or use another source`,
+    http_status: 429,
+    retry_after_seconds: seconds,
+  };
 }
 
 /** Clamp a backoff delay into `[0, MAX_BACKOFF_MS]`. */
