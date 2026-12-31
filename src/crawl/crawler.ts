@@ -28,17 +28,39 @@ class CrawlFailures {
   private readonly closedHosts = new Set<string>();
   private readonly maxWaitMs = getConfig().crawlCooldownMaxMs;
   private leftMs = 2 * this.maxWaitMs;
+  private readonly refusedInARow = new Map<string, number>();
+  private refused = 0;
 
   add(url: string, error: string, httpStatus?: number): void {
     this.pages.push({ url, error, ...(httpStatus !== undefined ? { http_status: httpStatus } : {}) });
   }
 
-  /** Records `url` and returns true when its host asked for a longer pause than a crawl waits. */
-  skip(url: string): boolean {
+  /**
+   * True when the crawl has given up on the host of `url`. The page is recorded
+   * while the crawl still had `room` for it: it would not have reached the rest.
+   */
+  skip(url: string, room: number): boolean {
     const { hostname } = new URL(url);
     if (!this.closedHosts.has(hostname)) return false;
-    this.add(url, `Not fetched: ${hostname} is limiting requests`, 429);
+    if (this.refused < room) {
+      this.refused++;
+      this.add(url, `Not fetched: ${hostname} is limiting requests`, 429);
+    }
     return true;
+  }
+
+  /** Counts time against what the crawl may spend waiting. */
+  spend(ms: number): void {
+    this.leftMs -= ms;
+  }
+
+  /** Notes how a page ended. A host that refuses several in a row is given up. */
+  settle(url: string, rateLimited: boolean): void {
+    const { hostname } = new URL(url);
+    const inARow = rateLimited ? (this.refusedInARow.get(hostname) ?? 0) + 1 : 0;
+    this.refusedInARow.set(hostname, inARow);
+    if (rateLimited) this.refused++;
+    if (inARow >= MAX_REFUSED_IN_A_ROW) this.closedHosts.add(hostname);
   }
 
   /** Waits out the pause; false when it is too long, and the host is then closed. */
@@ -48,7 +70,7 @@ class CrawlFailures {
       this.closedHosts.add(new URL(url).hostname);
       return false;
     }
-    this.leftMs -= ms;
+    this.spend(ms);
     await delayUnlessShutdown(ms);
     return !isShuttingDown();
   }
@@ -60,6 +82,8 @@ class CrawlFailures {
 
 /** fork: how often one page is asked for again after a 429. */
 const MAX_RATE_LIMIT_RETRIES = 2;
+/** fork: after this many refused pages in a row a crawl stops asking the host. */
+const MAX_REFUSED_IN_A_ROW = 3;
 
 export class Crawler {
   private fetchFn: FetchFn;
@@ -106,12 +130,12 @@ export class Crawler {
   // fork: ask again for a page the site refused with a 429, after its pause.
   private async fetchPatiently(url: string, failures: CrawlFailures): ReturnType<FetchFn> {
     let result = await this.fetchFn(url);
+    const limited = () => Boolean(result.error) && result.retry_after_seconds !== undefined;
     for (let retry = 0; retry < MAX_RATE_LIMIT_RETRIES; retry++) {
-      if (!result.error || result.retry_after_seconds === undefined) break;
-      if (!(await failures.waitOut(url, result.retry_after_seconds))) break;
-      this.rateLimiter.recordResponse(new URL(url).hostname, 429);
+      if (!limited() || !(await failures.waitOut(url, result.retry_after_seconds!))) break;
       result = await this.fetchFn(url);
     }
+    failures.settle(url, limited());
     return result;
   }
 
@@ -181,7 +205,8 @@ export class Crawler {
         log.debug('Blocked by robots.txt', { url });
         continue;
       }
-      if (failures.skip(url)) continue; // fork: 429
+      if (failures.skip(url, maxPages - pages.length)) continue; // fork: 429
+      failures.spend(this.rateLimiter.cooldownExtraMs(new URL(url).hostname)); // fork: 429
 
       // Rate limit
       const release = await this.rateLimiter.acquire(url);
@@ -381,7 +406,8 @@ export class Crawler {
       slots--;
 
       if (robotsParser && !robotsParser.isAllowed(new URL(url).pathname)) continue;
-      if (failures.skip(url)) continue; // fork: 429
+      if (failures.skip(url, maxPages - pages.length)) continue; // fork: 429
+      failures.spend(this.rateLimiter.cooldownExtraMs(new URL(url).hostname)); // fork: 429
       fetches++;
 
       const release = await this.rateLimiter.acquire(url);

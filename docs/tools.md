@@ -112,7 +112,7 @@ Multi-page crawl into the local cache: BFS/DFS link-following, sitemap-driven, `
 | `extract_links` | boolean | Return the graph of links between pages. |
 | `use_auth` | boolean | Crawl with your stored session. |
 
-Response: `pages[]` with per-page markdown and metadata (`map` returns `urls[]` instead), totals, and skipped/error accounting. `failed` counts the pages that could not be fetched, and `failed_pages[]` gives the `url`, `error` and `http_status` of the first 50. A crawl waits out a short pause when the site limits requests; after a longer one it stops asking that host and lists the remaining pages there. Budgets are sized for research-grade volumes — this is a docs-indexing tool, not a bulk harvester.
+Response: `pages[]` with per-page markdown and metadata (`map` returns `urls[]` instead), totals, and skipped/error accounting. `failed` counts the pages that could not be fetched, and `failed_pages[]` gives the `url`, `error` and `http_status` of the first 50. A crawl waits out a short pause when the site limits requests; after a longer one, or after three refused pages in a row, it stops asking that host and lists the pages it still had to read there, up to `max_pages`. Budgets are sized for research-grade volumes — this is a docs-indexing tool, not a bulk harvester.
 
 ```json
 { "url": "https://docs.astro.build", "strategy": "sitemap",

@@ -18,7 +18,7 @@ describe('integration: a crawl of a site that limits requests', () => {
   const env = process.env;
 
   beforeEach(async () => {
-    process.env = { ...env, WIGOLO_TLS_TIER: 'off', RESPECT_ROBOTS_TXT: 'false', FETCH_TIMEOUT_MS: '1500', WIGOLO_CRAWL_COOLDOWN_MAX_MS: '3000' };
+    process.env = { ...env, WIGOLO_TLS_TIER: 'off', RESPECT_ROBOTS_TXT: 'false', FETCH_TIMEOUT_MS: '1500', WIGOLO_CRAWL_COOLDOWN_MAX_MS: '9000' };
     resetConfig();
     initDatabase(':memory:');
     hits = new Map();
@@ -45,13 +45,13 @@ describe('integration: a crawl of a site that limits requests', () => {
     resetConfig();
   });
 
-  const crawl = async (strategy: 'bfs' | 'dfs' | 'sitemap') => {
+  const crawl = async (strategy: 'bfs' | 'dfs' | 'sitemap', max_pages = 6) => {
     const router = new SmartRouter({
       httpClient: { fetch: (url, options) => httpFetch(url, options) },
       browserPool: {} as BrowserPoolInterface,
       pdfProbe: async () => false,
     });
-    return await handleCrawl({ url: `${base}/`, strategy, max_pages: 6, max_depth: 1 }, router) as CrawlOutput;
+    return await handleCrawl({ url: `${base}/`, strategy, max_pages, max_depth: 1 }, router) as CrawlOutput;
   };
 
   it.each([['bfs', 6], ['dfs', 6], ['sitemap', 5]] as const)('%s waits out a short pause and gets every page', async (strategy, count) => {
@@ -74,6 +74,16 @@ describe('integration: a crawl of a site that limits requests', () => {
     for (const f of out.failed_pages!) expect(f).toMatchObject({ http_status: 429, error: expect.stringContaining('limiting requests') });
     expect(hits.get('/p3')).toBeUndefined();
   }, 20_000);
+
+  it('stops asking after three pages in a row are refused, and lists no more than max_pages', async () => {
+    refuse = (path) => path === '/' ? undefined : '1';
+    const out = await crawl('bfs', 5);
+    expect(out.crawled).toBe(1);
+    expect(hits.size).toBe(4); // the seed and three pages
+    expect(Math.max(...hits.values())).toBeLessThanOrEqual(3);
+    expect(out.failed).toBe(4);
+    expect(out.failed_pages).toHaveLength(4);
+  }, 30_000);
 
   it('goes on after a page that is refused every time', async () => {
     refuse = (path) => path === '/p2' ? '1' : undefined;

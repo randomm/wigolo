@@ -305,6 +305,7 @@ function formatCachedResponse(
 export async function handleFetch(
   input: FetchInput,
   router: SmartRouter,
+  opts: { waitForHost?: boolean } = {}, // fork: 429
 ): Promise<StageResult<FetchOutput>> {
   const mode = resolveMode(input.mode);
   const _fetchStart = Date.now();
@@ -410,7 +411,7 @@ export async function handleFetch(
       screenshot: input.screenshot,
       actions: input.actions,
       mode,
-      waitForHost: true, // fork: 429
+      waitForHost: opts.waitForHost ?? true, // fork: 429
     });
 
     // stealth mode can return a StageError (e.g., playwright_not_installed,

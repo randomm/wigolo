@@ -80,7 +80,8 @@ export async function handleCrawl(
       if (refused) {
         return { url, title: '', markdown: '', metadata: {}, links: [], images: [], cached: false, error: refused };
       }
-      const r = await handleFetch({ url, use_auth: input.use_auth, include_full_markdown: true }, router);
+      // fork: 429. The crawler does the waiting, so that all of it is in its budget.
+      const r = await handleFetch({ url, use_auth: input.use_auth, include_full_markdown: true }, router, { waitForHost: false });
       if (!r.ok) {
         return {
           url,
