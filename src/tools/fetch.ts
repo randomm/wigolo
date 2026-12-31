@@ -166,6 +166,8 @@ function linkDetailsFor(links: string[], markdown: string): LinkDetail[] {
 
 // fork: an error page with less text than this says nothing beyond its status.
 const NEAR_EMPTY_ERROR_CHARS = 200;
+// Longer Markdown is never near-empty. This also bounds the patterns below.
+const NEAR_EMPTY_ERROR_SCAN_CHARS = 20_000;
 const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu;
 
 // fork: raw bodies.
@@ -196,6 +198,7 @@ function httpError(status: number, text: string, maxChars = 200): { ok: false } 
 // A long one may help the agent, so it stays a page with `http_status`.
 function emptyErrorPage(status: number | null | undefined, markdown: string): ({ ok: false } & StageError) | undefined {
   if (typeof status !== 'number' || status < 400) return undefined;
+  if (markdown.length > NEAR_EMPTY_ERROR_SCAN_CHARS) return undefined;
   const text = markdown
     .replace(/\]\([^)]*\)/g, ']') // link addresses are not text
     .replace(/[\s#*_>|[\]!-]+/g, ' ')

@@ -202,7 +202,7 @@ function linkDestination(match: RegExpExecArray): string {
 }
 
 export function extractLinksAndImages(markdown: string): { links: string[]; images: string[] } {
-  const imagePattern = new RegExp(String.raw`!\[[^\]]*\]` + LINK_TARGET, 'g');
+  const imagePattern = new RegExp(String.raw`!\[[^\]]{0,1000}\]` + LINK_TARGET, 'g');
   // A whole image is consumed as its own match (no destination group), so a
   // `[` inside an image's destination or title never starts a link.
   const linkPattern = new RegExp(INNER_IMAGE + '|(?<!!)' + LINK_TEXT + LINK_TARGET, 'g');
@@ -369,7 +369,7 @@ export function resolveRelativeUrls(markdown: string, baseUrl: string): string {
   };
 
   // Image links first so the shared link regex does not rewrite them twice.
-  const imagePattern = new RegExp(String.raw`(!\[[^\]]*\]\(\s*)` + LINK_DEST + `(${LINK_TAIL})`, 'g');
+  const imagePattern = new RegExp(String.raw`(!\[[^\]]{0,1000}\]\(\s*)` + LINK_DEST + `(${LINK_TAIL})`, 'g');
   // As in extractLinksAndImages, a whole image is skipped as its own match.
   const linkPattern = new RegExp(
     INNER_IMAGE + '|((?<!!)' + LINK_TEXT + String.raw`\(\s*)` + LINK_DEST + `(${LINK_TAIL})`,

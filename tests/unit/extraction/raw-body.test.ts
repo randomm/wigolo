@@ -1,7 +1,7 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import { V1Extractor } from '../../../src/extraction/v1/extract-provider.js';
 import { registerSiteExtractor, _resetSiteExtractorsForTest } from '../../../src/extraction/v1/site-extractors.js';
-import { wasMangledRow } from '../../../src/extraction/raw-body.js';
+import { rawExtraction, wasMangledRow } from '../../../src/extraction/raw-body.js';
 
 const extractor = new V1Extractor();
 const extract = (body: string, contentType: string | undefined, url = 'https://files.example/data') =>
@@ -173,4 +173,15 @@ describe('wasMangledRow', () => {
     ['https://x.example/warn', 'Notice: x <html><body>page</body></html>'],
     ['https://x.example/a.pdf', ''],
   ])('keeps %s starting %s', (url, body) => expect(wasMangledRow(url, body)).toBe(false));
+});
+
+describe('hostile text bodies', () => {
+  it('reads links in bounded time when image openings repeat', () => {
+    const text = `# Title\n[ok](/a)\n${'!['.repeat(150_000)}`;
+    const started = performance.now();
+    const out = rawExtraction({ text, lang: null }, 'https://example.com/a.md');
+    expect(performance.now() - started).toBeLessThan(5000);
+    expect(out.links).toEqual(['https://example.com/a']);
+    expect(out.markdown).toBe(text);
+  });
 });
