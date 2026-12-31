@@ -65,6 +65,32 @@ describe('demoteOtherLanguages', () => {
     expect(ids(demoteOtherLanguages('how to choose running shoes', [fi, en1]))).toEqual(['en1', 'fi']);
   });
 
+  // Why: these pages are in the language of the query, but nothing in the query
+  // says so to a detector: no accents, or a word English has too.
+  it.each([
+    ['praha restaurace', 'Nejlepší restaurace v Praze', 'Průvodce pražskými podniky, česká kuchyně, večeře i oběd', 'Prague restaurants', 'Our favourite places to eat in Prague'],
+    ['iphone 17 cena', 'iPhone 17 cena', 'Porovnání nabídek ověřených obchodů, uživatelské recenze', 'iPhone 17 pricing', 'Every storage option compared across carriers'],
+    ['vlak brno praha', 'Vlaky Brno - Praha', 'Jízdní řády, ceny jízdenek a doba cesty, přímé spoje', 'Brno to Prague by train', 'Timetables, prices and journey times for Brno'],
+    ['letenky londyn', 'Levné letenky do Londýna', 'Srovnání cen, akční nabídky, přímé lety z Prahy, zpáteční jízdenky', 'Flights to London', 'Compare cheap flights to London from any airport'],
+    ['recepty', 'Recepty na každý den', 'Vaříme česká jídla: svíčková, guláš, pečené kuře', 'Czech recipes', 'Traditional dishes with photos and step by step'],
+    ['best i test 2026', 'Best i test 2026: støvsuger', 'Vi har målt støy og sugeevne på årets støvsugere, både små og større modeller', 'Best vacuums', 'Suction and noise compared for every budget'],
+    ['is ilanlari', 'İş ilanları', 'Güncel iş ilanlarını şehir ve sektöre göre inceleyin, başvurunuzu çevrimiçi yapın', 'Job listings', 'Find a job in your city and apply online'],
+    ['the tin dung', 'Thẻ tín dụng là gì', 'Hướng dẫn mở thẻ tín dụng trực tuyến, điều kiện và lãi suất', 'Credit cards', 'How to apply for a credit card in Vietnam'],
+  ])('leaves the page in place for %s', (query, title, snippet, enTitle, enSnippet) => {
+    expect(ids(demoteOtherLanguages(query, [page('own', title, snippet), page('en', enTitle, enSnippet)]))).toEqual(['own', 'en']);
+  });
+
+  // Why: the brand is on nearly every page of the set, so it says nothing about
+  // the language of the query.
+  it.each([
+    ['dyson v15 review', 'Dyson V15 recenze', 'Vyzkoušeli jsme nejnovější vysavač, výdrž baterie, příslušenství a sací výkon', 'Dyson V15 Detect review', 'Our verdict after six months of daily use'],
+    ['iphone 17 price', 'iPhone 17 cena', 'Porovnání nabídek ověřených obchodů, uživatelské recenze', 'iPhone 17 pricing', 'Every storage option compared across carriers'],
+    ['prague restaurants', 'Nejlepší restaurace v Praze', 'Průvodce pražskými podniky, česká kuchyně, večeře i oběd', 'Prague restaurants', 'Our favourite places to eat in Prague'],
+    ['oura ring battery life', 'Oura Ring recenze', 'Chytrý prsten měří spánek, výdrž baterie a tělesnou teplotu', 'Oura Ring 4 battery', 'How long the ring lasts between charges'],
+  ])('a name shared with the Czech page does not hold it up: %s', (query, title, snippet, enTitle, enSnippet) => {
+    expect(ids(demoteOtherLanguages(query, [page('cs', title, snippet), page('en', enTitle, enSnippet)]))).toEqual(['en', 'cs']);
+  });
+
   it('does nothing when the caller set a language', () => {
     expect(ids(demoteOtherLanguages('how to choose running shoes', [cs, en1], 'en'))).toEqual(['cs', 'en1']);
   });

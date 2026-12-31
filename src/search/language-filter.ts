@@ -201,9 +201,12 @@ const OWN_LETTERS: ReadonlyArray<readonly [lang: string, letters: RegExp]> = [
 // The detector confuses these with each other.
 const LANGUAGE_GROUP: Readonly<Record<string, string>> = { sk: 'cs', no: 'da', sl: 'hr', ms: 'id' };
 const groupOf = (lang: string): string => LANGUAGE_GROUP[lang] ?? lang;
-const ENGLISH_WORDS = new Set([
-  'the', 'and', 'of', 'for', 'with', 'from', 'is', 'are', 'this', 'that', 'your', 'how', 'what', 'when', 'where', 'which', 'why', 'best',
+// Two such words make a text English, one of them a word that other languages in
+// Latin script do not use: `best i test` is Norwegian, `is ilanlari` Turkish.
+const ENGLISH_ONLY = new Set([
+  'the', 'with', 'from', 'this', 'that', 'your', 'how', 'what', 'when', 'where', 'which', 'why', 'does', 'should',
 ]);
+const ENGLISH_SHARED = new Set(['and', 'are', 'best', 'can', 'do', 'for', 'in', 'is', 'it', 'of', 'on', 'or', 'to']);
 
 const wordsOf = (text: string): string[] => [...new Set(text.normalize('NFC').toLowerCase().match(/\p{L}+/gu) ?? [])];
 const isAccented = (word: string): boolean => /[^a-z]/u.test(word);
@@ -222,25 +225,48 @@ function strongOtherLanguage(text: string): string | null {
   return groupOf(top.lang);
 }
 
-/** Whether most of the query's words are on the page, one of them with accents
- * the query left out: `levne letenky` on a page about `levné letenky`. */
-function typedWithoutAccents(queryWords: string[], page: string): boolean {
-  const onPage = new Map(wordsOf(page).map((w) => [unaccented(w), isAccented(w)]));
-  const asked = queryWords.filter((w) => w.length >= 3);
-  const found = asked.filter((w) => onPage.has(w));
-  return found.length * 2 >= asked.length && found.some((w) => onPage.get(w));
+function hasEnglishWords(words: readonly string[]): boolean {
+  const only = words.filter((w) => ENGLISH_ONLY.has(w)).length;
+  return only > 0 && only + words.filter((w) => ENGLISH_SHARED.has(w)).length >= 2;
+}
+
+/** Whether a page may be taken for English: it says so, or it is long enough to
+ * show accents and has next to none. The detector misses many short snippets. */
+function looksEnglish(page: string): boolean {
+  const words = wordsOf(page);
+  return hasEnglishWords(words) || (words.length >= 6 && words.filter(isAccented).length <= 1);
+}
+
+/** Whether the page has the word in some inflected form: `letenky` finds `letenek`. */
+function hasInflected(page: readonly string[], word: string): boolean {
+  const stem = word.slice(0, Math.max(4, word.length - 2));
+  return page.some((w) => w.startsWith(stem));
+}
+
+/** Whether the page has the word itself, or with a short ending on either. */
+function hasWord(page: readonly string[], word: string): boolean {
+  return page.some((w) => w.startsWith(word) || (w.length >= 4 && word.length - w.length <= 2 && word.startsWith(w)));
 }
 
 /** Whether a page in `lang` may be moved down for this query. Most short
  * queries have no detectable language. Those count as English against Czech and
  * Slovak pages only, the ones the aggregator returns unasked; a page in any
- * other language is moved down only when the query is clearly English. */
-function queryRulesOut(query: string, lang: string, page: string): boolean {
-  const detected = detectLang(query);
-  if (groupOf(detected) === lang) return false;
+ * other language is moved down only when the query is clearly English.
+ * Unless the query has English function words, a query word on the page keeps
+ * the page in place: `recepty praha` is Czech. A brand or place name says
+ * nothing about the language, so a word that is on an English page of the same
+ * set as well does not count. */
+function queryRulesOut(query: string, lang: string, page: string, englishPages: readonly string[][]): boolean {
+  const top = query.trim().length < MIN_DETECT_CHARS ? undefined : detectAll(query)[0];
+  const sure = (top?.accuracy ?? 0) >= STRONG_CONFIDENCE;
+  // A weak guess for Czech is noise (`dyson v15 review`); the words decide below.
+  if (top && groupOf(top.lang) === lang && (sure || lang !== 'cs')) return false;
   const words = wordsOf(query);
-  if (detected === 'en' || words.some((w) => ENGLISH_WORDS.has(w))) return true;
-  return lang === 'cs' && !words.some(isAccented) && !typedWithoutAccents(words, page);
+  if (hasEnglishWords(words)) return true;
+  if (!(sure && top?.lang === 'en') && (lang !== 'cs' || words.some(isAccented))) return false;
+  const onPage = wordsOf(page).map(unaccented);
+  return !words.map(unaccented).some((w) =>
+    w.length >= 4 && hasInflected(onPage, w) && !englishPages.some((other) => hasWord(other, w)));
 }
 
 /** Moves pages that are clearly in neither English nor the language of any
@@ -255,13 +281,19 @@ export function demoteOtherLanguages<T extends { title: string; snippet: string;
 ): T[] {
   if (language || results.length < 2) return results;
   const asked = typeof queries === 'string' ? [queries] : queries;
+  const pages = results.map((r) => `${r.title} ${r.snippet}`);
+  const langs = pages.map(strongOtherLanguage);
+  if (langs.every((lang) => lang === null)) return results;
+  const englishPages = pages
+    .filter((page, i) => langs[i] === null && looksEnglish(page))
+    .map((page) => wordsOf(page).map(unaccented));
   const kept: T[] = [];
   const moved: T[] = [];
-  for (const r of results) {
-    const page = `${r.title} ${r.snippet}`;
-    const lang = eligible(r) ? strongOtherLanguage(page) : null;
-    (lang !== null && asked.every((q) => queryRulesOut(q, lang, page)) ? moved : kept).push(r);
-  }
+  results.forEach((r, i) => {
+    const lang = langs[i];
+    const out = lang !== null && eligible(r) && asked.every((q) => queryRulesOut(q, lang, pages[i], englishPages));
+    (out ? moved : kept).push(r);
+  });
   if (moved.length === 0 || kept.length === 0) return results;
   log.debug('moved pages in another language down', { moved: moved.length, kept: kept.length });
   const cap = Math.min(...kept.map((r) => r.relevance_score));
