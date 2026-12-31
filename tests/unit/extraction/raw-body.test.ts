@@ -1,6 +1,7 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import { V1Extractor } from '../../../src/extraction/v1/extract-provider.js';
 import { registerSiteExtractor, _resetSiteExtractorsForTest } from '../../../src/extraction/v1/site-extractors.js';
+import { extractLinkDetails } from '../../../src/extraction/markdown.js';
 import { rawExtraction, wasMangledRow } from '../../../src/extraction/raw-body.js';
 
 const extractor = new V1Extractor();
@@ -176,12 +177,18 @@ describe('wasMangledRow', () => {
 });
 
 describe('hostile text bodies', () => {
-  it('reads links in bounded time when image openings repeat', () => {
-    const text = `# Title\n[ok](/a)\n${'!['.repeat(150_000)}`;
+  it.each([
+    ['image openings', '!['.repeat(400_000)],
+    ['linked image openings', '[!['.repeat(400_000)],
+    ['spaces inside a destination', `[a](<x${' '.repeat(400_000)}y>)`],
+    ['unclosed links', '[a]('.repeat(400_000)],
+  ])('reads links in bounded time: %s', (_name, attack) => {
+    const text = `# Title\n[ok](/a)\n${attack}`;
     const started = performance.now();
     const out = rawExtraction({ text, lang: null }, 'https://example.com/a.md');
+    extractLinkDetails(text);
     expect(performance.now() - started).toBeLessThan(5000);
-    expect(out.links).toEqual(['https://example.com/a']);
+    expect(out.links[0]).toBe('https://example.com/a');
     expect(out.markdown).toBe(text);
   });
 });

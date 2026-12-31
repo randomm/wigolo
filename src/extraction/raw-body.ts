@@ -155,10 +155,6 @@ function fenced(text: string, lang: string): string {
   return `${fence}${lang}\n${text}${text.endsWith('\n') ? '' : '\n'}${fence}`;
 }
 
-// Links are read from this much of a text body. The text comes from the site as
-// is, so the time spent on its patterns has to be bounded.
-const LINK_SCAN_CHARS = 200_000;
-
 export function rawExtraction(raw: RawBody, url: string): ExtractionResult {
   const name = lastSegment(url);
   // The first top-level heading, unless a code block comes before it.
@@ -167,7 +163,7 @@ export function rawExtraction(raw: RawBody, url: string): ExtractionResult {
     : undefined;
   // Links are listed as absolute addresses; the text itself keeps what the file says.
   const assets = raw.lang === null
-    ? extractLinksAndImages(resolveRelativeUrls(raw.text.slice(0, LINK_SCAN_CHARS), url))
+    ? extractLinksAndImages(resolveRelativeUrls(raw.text, url))
     : { links: [], images: [] };
   return {
     title: heading || (name.includes('.') ? name : ''),
