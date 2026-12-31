@@ -1,5 +1,6 @@
 import type { SearchInput, SearchOutput } from '../../types.js';
 import { COMMON_NOUNS } from './common-nouns.js';
+import { isPartialIndexRow, onlyPartialIndex } from '../partial-index.js';
 
 export interface SignalResult {
   fires: boolean;
@@ -80,7 +81,7 @@ export function isAllEnginesFailed(
 ): SignalResult {
   if (output.results.length > 0) return { fires: false, reason: '' };
   const outcomes = output.engine_outcomes;
-  if (outcomes && outcomes.length > 0 && outcomes.some((o) => o.ok)) {
+  if (outcomes && outcomes.length > 0 && outcomes.some((o) => o.ok && !o.partial_index)) {
     return { fires: false, reason: '' };
   }
   return { fires: true, reason: 'core returned no results; engines failed or empty' };
@@ -105,10 +106,12 @@ export function isDegradedPoolLowLexical(
       reason: 'engine pool collapsed and core returned no results',
     };
   }
-  if (output.results.length > DEGRADED_LOW_LEXICAL_MAX_RESULTS) {
+  // fork: articles beside one weak web page do not make the web's answer better.
+  const web = output.results.filter((r) => !isPartialIndexRow(r));
+  if (web.length === 0 || web.length > DEGRADED_LOW_LEXICAL_MAX_RESULTS) {
     return { fires: false, reason: '' };
   }
-  const top = output.results[0];
+  const top = web[0];
   const lex = top.evidence_score?.components.lexical_alignment;
   const weak =
     top.relevance_score < DEGRADED_LOW_LEXICAL_SCORE ||
@@ -116,8 +119,14 @@ export function isDegradedPoolLowLexical(
   if (!weak) return { fires: false, reason: '' };
   return {
     fires: true,
-    reason: `engine pool collapsed to ${output.results.length} low-confidence result(s)`,
+    reason: `engine pool collapsed to ${web.length} low-confidence result(s)`,
   };
+}
+
+// fork: see partial-index.ts.
+export function isPartialIndexOnly(input: SearchInput, output: SearchOutput): SignalResult {
+  if (!onlyPartialIndex(input, output.results)) return { fires: false, reason: '' };
+  return { fires: true, reason: 'every core result comes from an engine that covers only part of the web' };
 }
 
 export function isTop1HighScoreLowOverlap(
@@ -147,6 +156,7 @@ const SIGNALS: readonly NamedSignal[] = [
   { name: 'all_engines_failed', predicate: isAllEnginesFailed },
   { name: 'top1_high_score_low_overlap', predicate: isTop1HighScoreLowOverlap },
   { name: 'degraded_pool_low_lexical', predicate: isDegradedPoolLowLexical },
+  { name: 'partial_index_only', predicate: isPartialIndexOnly },
 ];
 
 export const SIGNAL_NAMES: readonly string[] = SIGNALS.map((s) => s.name);

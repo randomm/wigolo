@@ -5,9 +5,11 @@ import {
   isAllEnginesFailed,
   isTop1HighScoreLowOverlap,
   isDegradedPoolLowLexical,
+  isPartialIndexOnly,
   evaluateSignals,
   SIGNAL_NAMES,
 } from '../../../../src/search/hybrid/signals.js';
+import { markPartialIndexRow } from '../../../../src/search/partial-index.js';
 import type { SearchInput, SearchOutput, SearchResultItem } from '../../../../src/types.js';
 
 function makeOutput(partial: Partial<SearchOutput>): SearchOutput {
@@ -172,6 +174,34 @@ describe('isAllEnginesFailed', () => {
   });
 });
 
+describe('results from an engine that covers part of the web', () => {
+  const article = () => {
+    const row = makeResult('Heat pump', 'https://en.wikipedia.org/wiki/Heat_pump');
+    markPartialIndexRow(row);
+    return row;
+  };
+
+  it('an empty answer from it does not count as an engine that answered', () => {
+    const row = { engine: 'wikipedia', ok: true, latency_ms: 1, result_count: 0 };
+    const failed = { engine: 'duckduckgo', ok: false, latency_ms: 1, result_count: 0 };
+    expect(isAllEnginesFailed({ query: 'q' }, makeOutput({ engine_outcomes: [failed, { ...row, partial_index: true }] })).fires).toBe(true);
+    expect(isAllEnginesFailed({ query: 'q' }, makeOutput({ engine_outcomes: [failed, row] })).fires).toBe(false);
+  });
+
+  it('fires only when no web page is among the results', () => {
+    const input: SearchInput = { query: 'heat pump winter' };
+    expect(isPartialIndexOnly(input, makeOutput({ results: [article(), article()] })).fires).toBe(true);
+    expect(isPartialIndexOnly(input, makeOutput({ results: [article(), makeResult('Heat pumps', 'https://web.example/')] })).fires).toBe(false);
+    expect(isPartialIndexOnly(input, makeOutput({})).fires).toBe(false);
+  });
+
+  it('fires when a second site in the domain filter gave nothing', () => {
+    const output = makeOutput({ results: [article(), article()] });
+    expect(isPartialIndexOnly({ query: 'q', include_domains: ['wikipedia.org'] }, output).fires).toBe(false);
+    expect(isPartialIndexOnly({ query: 'q', include_domains: ['wikipedia.org', 'other.example'] }, output).fires).toBe(true);
+  });
+});
+
 describe('isTop1HighScoreLowOverlap', () => {
   it('fires when top1 score >= 0.99 and overlap < 30%', () => {
     const input: SearchInput = { query: 'apple' };
@@ -294,6 +324,7 @@ describe('evaluateSignals', () => {
       'all_engines_failed',
       'top1_high_score_low_overlap',
       'degraded_pool_low_lexical',
+      'partial_index_only',
     ]);
   });
 });

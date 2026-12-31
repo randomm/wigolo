@@ -26,6 +26,8 @@
 - **fork** Searches still running when `research` reaches its time limit are cancelled, and the last-resort browser search no longer runs past the search deadline.
 
 ### Fixed
+- **fork** The Wikipedia engine finds articles for questions and sentences. It asked for title completions before, which return nothing for most queries. It drops operators Wikipedia does not know, asks nothing when `site:` or the domain filters leave Wikipedia out, and sends requests at least 6 seconds apart.
+- **fork** Articles that only Wikipedia returned no longer count as an answer from the web. In hybrid mode the aggregator is still asked and its pages come first; the articles fill the places left, and are returned when the aggregator fails. In every mode, web pages that match as well rank above them. Searches that name the engine or the site are unaffected.
 - **fork** Czech and Slovak pages no longer take the first places of English searches that go through the aggregator. A page that is clearly in neither English nor the language of the query moves below the other results; none is dropped. Setting `language` turns this off.
 - **fork** A query that names the current year or says "latest" or "new" no longer sends a hidden one-week filter to the aggregator. The aggregator leaves out every engine without a time filter, so these searches often came back empty. Only a `time_range`, `from_date` or `to_date` you set is sent.
 - **fork** A page that spells a model control token such as `<|im_start|>` no longer fails to load. Model cards often do.

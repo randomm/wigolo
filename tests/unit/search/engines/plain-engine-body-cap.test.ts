@@ -77,7 +77,7 @@ const CASES: Case[] = [
   { name: 'stackoverflow', make: () => new StackOverflowEngine(), contentType: 'application/json',
     page: json({ pad: PAD, items: [{ title: TITLE, link: LINK, body: 's', creation_date: 1700000000 }] }) },
   { name: 'wikipedia', make: () => new WikipediaEngine(), contentType: 'application/json',
-    page: json(['q', [TITLE], [PAD], [LINK]]) },
+    page: json({ pad: PAD, query: { search: [{ title: TITLE, snippet: 's' }] } }) },
 ];
 
 const DDG_BOOTSTRAP = `<html><script>${PAD}</script><script>vqd='4-12345abcdef'</script></html>`;

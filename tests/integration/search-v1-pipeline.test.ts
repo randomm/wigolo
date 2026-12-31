@@ -77,14 +77,11 @@ const DDG_HTML = `<html><body>
   <div class="result-snippet">ddg snippet A</div>
 </body></html>`;
 
-// Wikipedia opensearch shape: [query, titles[], snippets[], urls[]]. A real
+// Wikipedia full-text search shape. A real
 // general-pool engine standing in for the removed wiby long-tail signal.
-const WIKI_JSON: unknown[] = [
-  'cute cats',
-  ['Cat'],
-  ['The cat is a domestic species.'],
-  ['https://en.wikipedia.org/wiki/Cat'],
-];
+const WIKI_JSON = {
+  query: { search: [{ ns: 0, title: 'Cat', snippet: 'The <span class="searchmatch">cat</span> is a domestic species.' }] },
+};
 
 interface RouteSpec {
   // substring match against the request URL

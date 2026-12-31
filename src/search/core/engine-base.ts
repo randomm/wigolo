@@ -27,7 +27,7 @@ const log = createLogger('search');
  * Tier semantics (see also docs in src/search/core/engine-quality.ts):
  *   - 'high'   : authoritative source with structured payload (JSON/API),
  *                stable schema, rich snippets. Example: StackOverflow API,
- *                Wikipedia OpenSearch, MDN docs API.
+ *                Wikipedia search API, MDN docs API.
  *   - 'medium' : scraped HTML or a structured feed where snippets are
  *                useful but can be thin or noisy. Example: Bing, DDG Lite,
  *                Brave web (description short), HN Algolia (points/comments
@@ -234,6 +234,10 @@ export const ARXIV_MIN_INTERVAL_MS = 3_000;
 /** mwmbl's minimum gap: its public API is run by a non-profit, so one search's
  * queries never reach it closer than this. */
 export const MWMBL_MIN_INTERVAL_MS = 2_000;
+
+/** fork: Wikipedia's minimum gap. Its search API answered 429 after ten requests
+ * 1.5 s apart, so this is four times slower. */
+export const WIKIPEDIA_MIN_INTERVAL_MS = 6_000;
 
 /** fork: DuckDuckGo's minimum gap. In production most blocks followed four or
  * more requests within seconds. `WIGOLO_DDG_MIN_INTERVAL_MS` overrides. */

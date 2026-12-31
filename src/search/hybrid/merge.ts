@@ -1,5 +1,6 @@
 import { copyScript, mergeScript } from '../bing-script.js';
 import { demoteOtherLanguages } from '../language-filter.js';
+import { isPartialIndexRow } from '../partial-index.js';
 import { canonicalResultUrl, scriptByUrl } from '../dedup.js';
 import {
   buildRankMap,
@@ -87,6 +88,20 @@ export function mergeResults(
       ...base,
       relevance_score: maxScore > 0 ? score / maxScore : base.relevance_score,
     }));
+  }
+
+  // fork: articles that only core's encyclopedia engine found fill the places
+  // the sidecar's web pages leave free; rank fusion alone would alternate them.
+  const inSidecar = new Set(searxngKeys);
+  const articles = new Set(
+    core.results.filter(isPartialIndexRow).map((r) => canonicalResultUrl(r.url).key).filter((key) => !inSidecar.has(key)),
+  );
+  const isArticle = (r: SearchResultItem): boolean => articles.has(canonicalResultUrl(r.url).key);
+  const pages = ordered.filter((r) => !isArticle(r));
+  if (pages.length > 0 && pages.length < ordered.length) {
+    const lowest = Math.min(...pages.map((r) => r.relevance_score));
+    const below = ordered.filter(isArticle).map((r) => copyScript({ ...r, relevance_score: Math.min(r.relevance_score, lowest) }, r));
+    ordered.splice(0, ordered.length, ...pages, ...below);
   }
 
   const cap =

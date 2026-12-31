@@ -538,6 +538,8 @@ export interface EngineOutcomeSummary {
   result_count: number;
   error?: string;
   skipped?: boolean;
+  /** fork: the engine covers only part of the web, such as an encyclopedia. */
+  partial_index?: boolean;
 }
 
 export interface EngineTelemetry {

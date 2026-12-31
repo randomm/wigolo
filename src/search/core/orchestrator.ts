@@ -134,6 +134,10 @@ const THIN_POOL_MAX_CONTRIBUTORS = 2;
 // Undated results on a recency-bound query are kept but demoted so dated,
 // in-window pages win the top slots without collapsing recall.
 const UNDATED_DEMOTION = 0.3;
+// fork: what a page keeps of its rank score when only an engine that covers part
+// of the web returned it. An encyclopedia finds an article for nearly any query;
+// at half weight an equally well matching page of a web engine stays ahead.
+const PARTIAL_INDEX_ONLY_WEIGHT = 0.5;
 // Absolute pre-normalisation confidence floor for the degraded-pool
 // normalisation guard (gate d). Max-normalisation divides every score by the
 // top score, so a single-junk degraded pool's top result becomes 1.0 BY
@@ -635,7 +639,8 @@ async function runBatch(input: OrchestratorInput, opts: RunV1SearchOptions): Pro
     chronicSoftDeadlineMs: ENGINE_POOL_CHRONIC_SOFT_DEADLINE_MS,
     slowEngines: new Set(priorDirect.filter((o) => o.timedOut === true).map((o) => o.engine)),
     enough: (settled) => {
-      const kept = applyCallerFilters(settled.map(checkAnswer));
+      // fork: an encyclopedia's articles are no reason to stop waiting for the web.
+      const kept = applyCallerFilters(settled.filter((o) => !o.partialIndex).map(checkAnswer));
       return keptCount(kept) >= requestedMax && independentAgreement(query, kept);
     },
     graceMs: AGREEMENT_GRACE_MS,
@@ -694,6 +699,7 @@ async function runBatch(input: OrchestratorInput, opts: RunV1SearchOptions): Pro
     const urlToResult = new Map<string, RawSearchResult>();
     const urlPrimaryCount = new Map<string, number>();
     const urlSecondaryCount = new Map<string, number>();
+    const webUrls = new Set<string>(); // fork: returned by an engine that covers the whole web
     nonBingUrls.clear();
     urlExactMatchHit.clear();
     // An engine asked both with and without the `site:` group can return one
@@ -724,6 +730,7 @@ async function runBatch(input: OrchestratorInput, opts: RunV1SearchOptions): Pro
         const recMul = wantsRecency ? recencyMultiplier(r.published_date) : 1.0;
         const key = canonKey(r.url);
         if (!isBingEngine(r.engine)) nonBingUrls.add(key);
+        if (!outcome.partialIndex) webUrls.add(key);
         const engineUrlKey = `${engineName} ${key}`;
         if (countedByEngine.has(engineUrlKey)) {
           // Same engine already contributed this URL in an earlier wave —
@@ -765,7 +772,9 @@ async function runBatch(input: OrchestratorInput, opts: RunV1SearchOptions): Pro
     const capUrls = hasRareTerms
       ? new Set(scored.filter((r) => isRareTermMiss(r, rare)).map((r) => r.url))
       : undefined;
-    scored = applyAuthorityBoost(query, scored, { capUrls });
+    // fork: no authority boost for those pages either: it outweighs every web rank.
+    scored = applyAuthorityBoost(query, scored, { capUrls }).map((r, i) =>
+      webUrls.has(canonKey(r.url)) ? r : { ...r, relevance_score: scored[i].relevance_score * PARTIAL_INDEX_ONLY_WEIGHT });
     scored = applyBrandCollisionGuard(query, scored);
 
     if (breakdowns) breakdowns.clear();
@@ -927,8 +936,10 @@ async function runBatch(input: OrchestratorInput, opts: RunV1SearchOptions): Pro
   // re-dispatch (which recovered genuine recall) must NOT. Surfaced as a
   // dedicated reason so the core-provider floor can gate on it precisely.
   // The fallback may have no direct engines of its own.
+  // fork: an engine that covers only part of the web holds no pool up.
+  const webHealthy = poolOutcomes.filter((o) => o.ok && o.results.length > 0 && !o.partialIndex).length;
   const poolCollapsed = allDirectRefused ||
-    (primaryCounted > 0 && primaryHealthy < poolHealthFloor(primaryCounted));
+    (primaryCounted > 0 && webHealthy < poolHealthFloor(primaryCounted));
   if (poolCollapsed) {
     const reasons = poolDegraded?.reasons ?? [];
     poolDegraded = {
