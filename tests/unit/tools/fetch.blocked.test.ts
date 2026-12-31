@@ -11,7 +11,8 @@ vi.mock('../../../src/cache/store.js', () => ({
   isCacheUsable: vi.fn(() => ({ usable: true, stale: false })),
 }));
 
-const BLOCK_MARKDOWN = "You've been blocked by network security.";
+// fork: long enough to stay a page; a near-empty error page is an http_<status> error.
+const BLOCK_MARKDOWN = "You've been blocked by network security." + ' If you think this is a mistake, contact support.'.repeat(5);
 const extractMock = vi.fn(async () => ({
   title: 'Blocked',
   markdown: BLOCK_MARKDOWN,

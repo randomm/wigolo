@@ -46,6 +46,9 @@ function makeRouter(overrides: Partial<RawFetchResult> = {}): { fetch: ReturnTyp
   };
 }
 
+// fork: long enough to stay a page; a near-empty error page is an http_<status> error.
+const LONG = '\n\n' + 'Try the index of all pages. '.repeat(10);
+
 function makeExtraction(overrides: Partial<ExtractionResult> = {}): ExtractionResult {
   return {
     title: 'Some Title',
@@ -82,7 +85,7 @@ describe('fetch surfaces http_status (C2)', () => {
 
   it('emits http_status: 404 when HTML 404 page returned but extraction still succeeds', async () => {
     extractMock.mockResolvedValue(
-      makeExtraction({ title: 'Page Not Found', markdown: '# Page not found' }),
+      makeExtraction({ title: 'Page Not Found', markdown: '# Page not found' + LONG }),
     );
     const router = makeRouter({
       statusCode: 404,
@@ -100,7 +103,7 @@ describe('fetch surfaces http_status (C2)', () => {
 
   it('emits http_status: 500 on HTML server-error pages', async () => {
     extractMock.mockResolvedValue(
-      makeExtraction({ title: 'Server error', markdown: '# 500' }),
+      makeExtraction({ title: 'Server error', markdown: '# 500' + LONG }),
     );
     const router = makeRouter({
       statusCode: 500,
@@ -128,7 +131,7 @@ describe('fetch surfaces http_status (C2)', () => {
 describe('handleFetch — http_status surfaces at the tool boundary (C2 integration)', () => {
   it('handleFetch on a 4xx HTML page returns http_status alongside extracted content', async () => {
     extractMock.mockResolvedValue(
-      makeExtraction({ title: 'Gone', markdown: '# 404 oops' }),
+      makeExtraction({ title: 'Gone', markdown: '# 404 oops' + LONG }),
     );
     const router = makeRouter({
       statusCode: 404,

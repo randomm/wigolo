@@ -1,11 +1,12 @@
 import { createHash } from 'node:crypto';
-import type { FetchInput, FetchOutput, CachedContent, StageResult, LinkDetail } from '../types.js';
+import type { FetchInput, FetchOutput, CachedContent, StageError, StageResult, LinkDetail } from '../types.js';
 import { describeFetchError } from '../fetch/error-describe.js';
 import { detectBlockedPage } from '../fetch/blocked-page.js';
 import type { SmartRouter } from '../fetch/router.js';
 import { getExtractProvider } from '../providers/extract-provider.js';
 import { getCachedContent, cacheContent, isCacheUsable } from '../cache/store.js';
 import { getConfig } from '../config.js';
+import { detectRawBody } from '../extraction/raw-body.js';
 import { extractLinksAndImages, extractLinkDetails, extractSection } from '../extraction/markdown.js';
 import { detectChange } from '../cache/change-detector.js';
 import { getEmbeddingService } from '../embedding/embed.js';
@@ -161,6 +162,41 @@ function applyWindowFields(output: FetchOutput, input: FetchInput, body: Windowe
 function linkDetailsFor(links: string[], markdown: string): LinkDetail[] {
   const byUrl = new Map(extractLinkDetails(markdown).map((d) => [d.url, d] as const));
   return links.map((url) => byUrl.get(url) ?? { url, text: '' });
+}
+
+// fork: an error page with less text than this says nothing beyond its status.
+const NEAR_EMPTY_ERROR_CHARS = 200;
+
+function httpErrorHint(status: number): string {
+  if (status === 404 || status === 410) return 'Check the address: the page, file or branch may have moved or never existed. Or search for the page';
+  if (status === 403 || status === 451) return 'The site refuses this server; a retry will not help. Use another source';
+  if (status === 401) return 'The page is private or needs a login. Use another source';
+  if (status === 429) return 'The site is limiting requests. Wait a minute before fetching from it again, or use another source';
+  if (status >= 500) return 'The site has a fault. Try again later or use another source';
+  return 'The site did not accept this request. Check the address or use another source';
+}
+
+function httpError(status: number, text: string): { ok: false } & StageError {
+  const snippet = text.slice(0, 200).trim();
+  return {
+    ok: false,
+    error: `http_${status}`,
+    error_reason: `Upstream returned HTTP ${status}${snippet ? `: ${snippet}` : ''}`,
+    stage: 'fetch',
+    http_status: status,
+    hint: httpErrorHint(status),
+  };
+}
+
+// fork: the error for an HTML error page whose extracted text is near-empty.
+// A long one may help the agent, so it stays a page with `http_status`.
+function emptyErrorPage(status: number | null | undefined, markdown: string): ({ ok: false } & StageError) | undefined {
+  if (typeof status !== 'number' || status < 400) return undefined;
+  const text = markdown
+    .replace(/\]\([^)]*\)/g, ']') // link addresses are not text
+    .replace(/[\s#*_>|[\]!-]+/g, ' ')
+    .trim();
+  return text.length < NEAR_EMPTY_ERROR_CHARS ? httpError(status, text) : undefined;
 }
 
 async function attachEvidence(
@@ -329,7 +365,10 @@ export async function handleFetch(
         // cache → exactly one refetch, no loop.
         const shellCached = cached.contentCompleteness?.level === 'shell';
         const shellStale = shellCached && mode !== 'cache';
-        if (usable && !shellStale) {
+        // fork: a near-empty error page cached earlier is no answer; read it again.
+        const cachedError = emptyErrorPage(cached.httpStatus, cached.markdown);
+        if (usable && cachedError && mode === 'cache') return cachedError;
+        if (usable && !shellStale && !cachedError) {
           log.info('Serving from cache', { url: input.url, stale, shellCached });
           const { out, body } = formatCachedResponse(cached, input);
           if (stale) out.stale = true;
@@ -395,20 +434,9 @@ export async function handleFetch(
     // render a useful error landing page (404 docs), so only escalate plain
     // text/markdown/JSON status codes here.
     const ct = raw.contentType?.toLowerCase() ?? '';
-    const isMachineBody = !ct || /^(text\/plain|text\/markdown|application\/(json|xml|x-yaml))/i.test(ct);
-    if (raw.statusCode >= 400 && isMachineBody) {
-      const snippet = (raw.html ?? '').slice(0, 200).trim();
-      return {
-        ok: false,
-        error: `http_${raw.statusCode}`,
-        error_reason: `Upstream returned HTTP ${raw.statusCode}${snippet ? `: ${snippet}` : ''}`,
-        stage: 'fetch',
-        ...(typeof raw.statusCode === 'number' ? { http_status: raw.statusCode } : {}),
-        hint: raw.statusCode === 404
-          ? 'Check the URL — file/branch may have been removed or renamed'
-          : 'Retry later or check upstream status',
-      };
-    }
+    const isMachineBody = !ct || /^(text\/plain|text\/markdown|application\/(json|xml|x-yaml))/i.test(ct)
+      || detectRawBody(raw.html ?? '', raw.contentType, raw.finalUrl) !== null; // fork: every other text type
+    if (raw.statusCode >= 400 && isMachineBody) return httpError(raw.statusCode, raw.html ?? '');
 
     const extractor = await getExtractProvider();
     // Keep the canonical extraction full-page. Section selection and char/token
@@ -417,6 +445,10 @@ export async function handleFetch(
       contentType: raw.contentType,
       pdfBuffer: raw.rawBuffer,
     });
+
+    // fork: unless the caller asked for a picture or for actions on the page.
+    const errorPage = raw.screenshot || raw.actionResults ? undefined : emptyErrorPage(raw.statusCode, extraction.markdown);
+    if (errorPage) return errorPage;
 
     let changeResult: { changed: boolean; previousHash?: string; diffSummary?: string } | undefined;
     try {

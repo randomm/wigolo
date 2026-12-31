@@ -16,7 +16,8 @@ const CACHED_403: {
 } = {
   url: 'https://blocked.test/',
   title: 'Access Denied',
-  markdown: '# 403 Forbidden\n\nYou are blocked.',
+  // fork: long enough to stay a page; a near-empty cached error page is read again.
+  markdown: '# 403 Forbidden\n\n' + 'You are blocked. '.repeat(15),
   metadata: '{}',
   links: '[]',
   images: '[]',
