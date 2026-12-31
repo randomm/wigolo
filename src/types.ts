@@ -14,6 +14,8 @@ export interface StageError {
   /** Upstream HTTP status when the stage failure carries one (e.g. anti-bot 403/429).
    * Lets the crawl rate-limiter adapt pace per-domain. Absent when no status exists. */
   http_status?: number;
+  /** fork: on a rate limit, the pause before the site may be asked again. */
+  retry_after_seconds?: number;
   /**
    * Solve-ladder provenance on a `blocked_by_challenge` stage error: the coarse
    * challenge class the classifier assigned, and the solve method — always
@@ -343,7 +345,7 @@ export interface ExtractionResult {
   site_data_blocked?: string;
 }
 
-export type ExtractorType = 'defuddle' | 'readability' | 'turndown' | 'site-specific';
+export type ExtractorType = 'defuddle' | 'readability' | 'turndown' | 'site-specific' | 'raw'; // fork: 'raw' = body returned as served
 
 export type BrowserType = 'chromium' | 'firefox' | 'webkit';
 
@@ -379,6 +381,8 @@ export interface CachedContent {
    * to hash identically.
    */
   httpStatus?: number | null;
+  /** fork: written since text bodies are cached as served, so never damaged. */
+  rawBodies?: boolean;
   /**
    * Render-completeness label captured at fetch time (browser tier only).
    * Absent on rows persisted before migration 009 added the columns, and on
@@ -1163,6 +1167,9 @@ export interface CrawlOutput {
   crawled: number;
   /** Pages fetched but excluded from `pages` due to max_total_chars budget. */
   dropped_over_budget?: number;
+  /** fork: how many pages could not be fetched, and the first of them. */
+  failed?: number;
+  failed_pages?: Array<{ url: string; error: string; http_status?: number }>;
   links?: LinkEdge[];
   error?: string;
 }

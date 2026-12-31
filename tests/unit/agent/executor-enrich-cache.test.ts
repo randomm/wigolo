@@ -130,6 +130,7 @@ describe('agent enrichment cache read', () => {
     });
     expect(lookupMock).not.toHaveBeenCalled();
     expect(router.fetch).toHaveBeenCalledTimes(1);
+    expect(router.fetch).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ waitForHost: true })); // fork: 429
     expect(res.sources[0].content_cached).toBeUndefined();
   });
 

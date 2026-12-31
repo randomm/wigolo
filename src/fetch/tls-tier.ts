@@ -731,7 +731,8 @@ export function isChallengeShell(statusCode: number, html: string | null | undef
   // no readable text is a wall whoever served it. Both halves are required —
   // the status alone would swallow substantive 403s (an admin page must pass
   // through), and low density alone would swallow un-hydrated SPA shells.
-  if (isAntiBotStatus(statusCode) && isLowContentDensity(html)) return true;
+  // fork: not at 429, where a bare styled "slow down" page has the same shape.
+  if (statusCode !== 429 && isAntiBotStatus(statusCode) && isLowContentDensity(html)) return true;
   const is2xx = statusCode >= 200 && statusCode < 300;
   if (is2xx && hasChallengeBody(html) && isChallengeSkeleton(html)) return true;
   return false;

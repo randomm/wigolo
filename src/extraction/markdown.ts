@@ -1,7 +1,7 @@
 import TurndownService from 'turndown';
 import { detectCodeLanguage } from './lang-hints.js';
 
-function longestBacktickRun(s: string): number {
+export function longestBacktickRun(s: string): number {
   let max = 0;
   let cur = 0;
   for (let i = 0; i < s.length; i++) {
@@ -183,8 +183,10 @@ const LINK_TARGET = String.raw`\(\s*` + LINK_DEST + LINK_TAIL;
 // A bare destination here cannot start with `<` or whitespace, so each image
 // parses one way. Plain text cannot hold `[`, so an unclosed `[` stops at the
 // next one.
-// fork: the alt text is bounded, or a page of unclosed `[![` costs seconds of backtracking.
-const INNER_IMAGE = String.raw`!\[[^\]]{0,1000}\]\(\s*(?:<` + ANGLE_DEST + String.raw`>|(?![<\s])` + BARE_DEST + ')' + LINK_TAIL;
+// fork: the alt text is bounded and stops at the next `![`, or a page of unclosed
+// `[![` costs seconds of backtracking.
+const ALT = String.raw`(?:[^\]!]|!(?!\[)){0,1000}`;
+const INNER_IMAGE = String.raw`!\[${ALT}\]\(\s*(?:<` + ANGLE_DEST + String.raw`>|(?![<\s])` + BARE_DEST + ')' + LINK_TAIL;
 const LINK_TEXT = String.raw`\[(?:` + INNER_IMAGE + String.raw`|[^\][!]|!(?!\[))*\]`;
 
 // Drop backslash escapes before ASCII punctuation.
@@ -202,7 +204,7 @@ function linkDestination(match: RegExpExecArray): string {
 }
 
 export function extractLinksAndImages(markdown: string): { links: string[]; images: string[] } {
-  const imagePattern = new RegExp(String.raw`!\[[^\]]*\]` + LINK_TARGET, 'g');
+  const imagePattern = new RegExp(String.raw`!\[${ALT}\]` + LINK_TARGET, 'g');
   // A whole image is consumed as its own match (no destination group), so a
   // `[` inside an image's destination or title never starts a link.
   const linkPattern = new RegExp(INNER_IMAGE + '|(?<!!)' + LINK_TEXT + LINK_TARGET, 'g');
@@ -229,7 +231,7 @@ export function extractLinksAndImages(markdown: string): { links: string[]; imag
 
 // fork: include_link_text. An image inside link text (`[![alt](src)](href)`)
 // contributes its alt text; the rest of the link text is kept as written.
-const IMAGE_IN_LINK_TEXT = String.raw`!\[([^\]]*)\]\(\s*(?:<${ANGLE_DEST}>|(?![<\s])${BARE_DEST})${LINK_TAIL}`;
+const IMAGE_IN_LINK_TEXT = String.raw`!\[(${ALT})\]\(\s*(?:<${ANGLE_DEST}>|(?![<\s])${BARE_DEST})${LINK_TAIL}`;
 const LINK_TEXT_MAX_CHARS = 200;
 
 export interface LinkDetail {
@@ -326,12 +328,22 @@ export function filterDecorativeImages(markdown: string): string {
 
 // Resolve relative `[text](path)` and `![alt](path)` targets against baseUrl.
 // Leaves absolute URLs, mailto:, tel:, javascript:, and #fragments untouched.
+// fork: a scan, not a pattern: `[ ]+$` is quadratic on a long run of spaces.
+function trimAsciiSpace(text: string): string {
+  const isSpace = (i: number): boolean => ' \t\r\n'.includes(text[i]);
+  let start = 0;
+  let end = text.length;
+  while (start < end && isSpace(start)) start++;
+  while (end > start && isSpace(end - 1)) end--;
+  return text.slice(start, end);
+}
+
 export function resolveRelativeUrls(markdown: string, baseUrl: string): string {
   if (!markdown || !baseUrl) return markdown;
 
   const rewrite = (path: string): string => {
     // ASCII whitespace only: a non-breaking space can be part of the path.
-    const trimmed = path.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, '');
+    const trimmed = trimAsciiSpace(path);
     if (!trimmed) return path;
     if (/^(?:https?:|mailto:|tel:|javascript:|data:)/i.test(trimmed)) return path;
     if (trimmed.startsWith('#')) {
@@ -369,7 +381,7 @@ export function resolveRelativeUrls(markdown: string, baseUrl: string): string {
   };
 
   // Image links first so the shared link regex does not rewrite them twice.
-  const imagePattern = new RegExp(String.raw`(!\[[^\]]*\]\(\s*)` + LINK_DEST + `(${LINK_TAIL})`, 'g');
+  const imagePattern = new RegExp(String.raw`(!\[${ALT}\]\(\s*)` + LINK_DEST + `(${LINK_TAIL})`, 'g');
   // As in extractLinksAndImages, a whole image is skipped as its own match.
   const linkPattern = new RegExp(
     INNER_IMAGE + '|((?<!!)' + LINK_TEXT + String.raw`\(\s*)` + LINK_DEST + `(${LINK_TAIL})`,

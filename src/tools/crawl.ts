@@ -17,6 +17,7 @@ import { createLogger } from '../logger.js';
 import { guardFetchUrl } from '../watch/ssrf.js';
 import { getConfig } from '../config.js';
 import { guardServeTarget } from '../daemon/rest/target-guard.js';
+import { throwIfStageError } from '../fetch/error-describe.js';
 
 const log = createLogger('crawl');
 
@@ -31,6 +32,8 @@ const MAX_TOKENS_OUT_CEILING = 60000;
 // Per-page floor so a page with real markdown is never emptied while an earlier
 // page kept content, even when the shared budget is exhausted.
 const MIN_TOKENS_PER_PAGE = 256;
+// fork: a site full of dead links must not fill the response with them.
+const MAX_FAILED_LISTED = 50;
 
 // fork: sitemaps and links are the crawled site's own text, so every URL they name
 // gets the seed's check. A crawl that did not start on loopback may not reach it.
@@ -77,7 +80,8 @@ export async function handleCrawl(
       if (refused) {
         return { url, title: '', markdown: '', metadata: {}, links: [], images: [], cached: false, error: refused };
       }
-      const r = await handleFetch({ url, use_auth: input.use_auth, include_full_markdown: true }, router);
+      // fork: 429. The crawler does the waiting, so that all of it is in its budget.
+      const r = await handleFetch({ url, use_auth: input.use_auth, include_full_markdown: true }, router, { waitForHost: false });
       if (!r.ok) {
         return {
           url,
@@ -93,6 +97,7 @@ export async function handleCrawl(
           // plus the solve-ladder provenance — the three travel together, and a
           // per-adapter subset is how the surfaces drift apart.
           ...(typeof r.http_status === 'number' ? { http_status: r.http_status } : {}),
+          ...(r.retry_after_seconds !== undefined ? { retry_after_seconds: r.retry_after_seconds } : {}), // fork: 429
           ...(r.challenge_class !== undefined ? { challenge_class: r.challenge_class } : {}),
           ...(r.solve_method !== undefined ? { solve_method: r.solve_method } : {}),
         };
@@ -103,7 +108,9 @@ export async function handleCrawl(
     const rawFetchFn = async (url: string) => {
       const refused = refusal(url);
       if (refused) throw new Error(refused);
-      return router.fetch(url, { renderJs: 'never' });
+      const raw = await router.fetch(url, { renderJs: 'never' });
+      throwIfStageError(raw); // fork
+      return raw;
     };
 
     const crawler = new Crawler(fetchFn, rawFetchFn);
@@ -149,6 +156,7 @@ export async function handleCrawl(
       total_found: result.total_found,
       crawled: budgetedPages.length,
       ...(droppedOverBudget > 0 ? { dropped_over_budget: droppedOverBudget } : {}),
+      ...(result.failed ? { failed: result.failed, failed_pages: result.failed_pages?.slice(0, MAX_FAILED_LISTED) } : {}), // fork
       ...(result.links ? { links: result.links } : {}),
     };
 
@@ -249,6 +257,7 @@ async function handleMapStrategy(
     const refused = refusal(url);
     if (refused) throw new Error(refused);
     const raw = await router.fetch(url, { renderJs: 'never' });
+    throwIfStageError(raw); // fork
     return { html: raw.html, finalUrl: raw.finalUrl, statusCode: raw.statusCode };
   };
 

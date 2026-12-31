@@ -5,6 +5,9 @@ import type {
 import type { ExtractionResult } from '../../types.js';
 import { routedExtract } from './routed.js';
 import { applyPostProcessing } from '../pipeline.js';
+import { extractSection } from '../markdown.js';
+import { detectRawBody, rawExtraction } from '../raw-body.js';
+import { getPluginExtractors } from './site-extractors.js';
 import { createLogger } from '../../logger.js';
 
 const log = createLogger('extract');
@@ -31,6 +34,15 @@ export class V1Extractor implements ExtractProvider {
       return applyPostProcessing(pdf, url, html, options);
     }
 
+    // fork: JSON, source code, Markdown and other text is returned as served.
+    // A plugin that claims the address still gets the first look, as documented.
+    const raw = detectRawBody(html, options.contentType, url);
+    if (raw) {
+      const claimed = getPluginExtractors().find((e) => e.canHandle(url, html))?.extract(html, url);
+      if (claimed) return applyPostProcessing(claimed, url, html, options);
+      return shapeRaw(rawExtraction(raw, url), options);
+    }
+
     const base = await routedExtract({
       html,
       url,
@@ -39,6 +51,14 @@ export class V1Extractor implements ExtractProvider {
 
     return applyPostProcessing(base, url, html, options);
   }
+}
+
+// fork: the caller's section and length limits, without the Markdown clean-up.
+function shapeRaw(result: ExtractionResult, options: ExtractProviderOptions): ExtractionResult {
+  let markdown = result.markdown;
+  if (options.section) markdown = extractSection(markdown, options.section, options.sectionIndex ?? 0).content;
+  if (options.maxChars) markdown = markdown.slice(0, options.maxChars);
+  return { ...result, markdown };
 }
 
 async function handlePdf(

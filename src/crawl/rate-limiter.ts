@@ -128,6 +128,12 @@ export class RateLimiter {
     }
   }
 
+  /** fork: how much longer than its normal pace the next request to a domain waits. */
+  cooldownExtraMs(domain: string): number {
+    const state = this.domains.get(domain);
+    return state ? state.delayMs * (state.cooldownMultiplier - 1) : 0;
+  }
+
   async acquire(url: string): Promise<() => void> {
     const domain = new URL(url).hostname;
     const state = this.getOrCreateState(url, domain);

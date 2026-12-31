@@ -1156,7 +1156,7 @@ describe('tls-tier: GENERAL vendor-agnostic bot-wall shape (isLowContentDensity)
     expect(wall).not.toContain('cf-browser-verification');
     expect(isLowContentDensity(wall)).toBe(true);
     expect(shell(403, wall)).toBe(true);
-    expect(shell(429, wall)).toBe(true);
+    expect(shell(429, wall)).toBe(false); // fork: a rate limit without a vendor marker
   });
 
   it('MUST-NOT-FIRE: the same wall shape at 2xx stays FALSE (an un-hydrated SPA shell looks identical)', async () => {

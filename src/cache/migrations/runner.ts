@@ -288,6 +288,17 @@ export const MIGRATIONS: Migration[] = [
       }
     },
   },
+  {
+    // fork: raw bodies. 1 on every row written since text bodies are cached as
+    // served; NULL on older rows. No default and no backfill, so it is instant.
+    name: 'fork-001-raw-bodies-marker',
+    sql: '',
+    postStep: (db) => {
+      const cols = db.pragma('table_info(url_cache)') as Array<{ name: string }>;
+      if (cols.length === 0 || cols.some((c) => c.name === 'fork_raw_bodies')) return;
+      db.exec('ALTER TABLE url_cache ADD COLUMN fork_raw_bodies INTEGER');
+    },
+  },
 ];
 
 function isReadOnlyError(err: unknown): boolean {

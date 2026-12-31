@@ -552,7 +552,7 @@ async function runEmbeddingSearch(
     // Hydrate with cached content and apply domain filters on the hydrated pool
     const hydrated: Array<{ entry: CachedContent | null; url: string; score: number }> = [];
     for (const { url: nUrl, score } of similar) {
-      const cached = getCachedContent(nUrl);
+      const cached = getCachedContent(nUrl, { allowMangled: true });
       hydrated.push({ entry: cached, url: nUrl, score });
     }
 

@@ -14,6 +14,7 @@ import { getVectorStore } from '../providers/vector-store.js';
 import { createLogger } from '../logger.js';
 import type { CacheInput, CacheOutput, CacheResultItem, ChangeReport } from '../types.js';
 import type { SmartRouter } from '../fetch/router.js';
+import { throwIfStageError } from '../fetch/error-describe.js';
 
 const log = createLogger('cache');
 
@@ -53,6 +54,7 @@ export async function handleCache(input: CacheInput, router?: SmartRouter): Prom
             continue;
           }
           const raw = await router.fetch(entry.url, { renderJs: 'auto' });
+          throwIfStageError(raw); // fork
           const extractor = await getExtractProvider();
           const extraction = await extractor.extract(raw.html, raw.finalUrl, {
             contentType: raw.contentType,
