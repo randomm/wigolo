@@ -3,7 +3,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { resetConfig } from '../../src/config.js';
 import { initDatabase, closeDatabase, getDatabase } from '../../src/cache/db.js';
 import { getCachedContent } from '../../src/cache/store.js';
-import { applyMigrations } from '../../src/cache/migrations/runner.js';
+import { lookupEnrichmentCache } from '../../src/search/enrich-cache.js';
 import { httpFetch } from '../../src/fetch/http-client.js';
 import { SmartRouter, type BrowserPoolInterface } from '../../src/fetch/router.js';
 import { handleFetch } from '../../src/tools/fetch.js';
@@ -115,23 +115,35 @@ describe('integration: machine-readable bodies', () => {
     expect(r.ok && r.data.data).toEqual([expect.objectContaining({ headers: ['a_b'], rows: [{ a_b: '1' }] })]);
   });
 
-  it('drops rows the old extractor damaged, once, and keeps HTML rows', async () => {
-    const db = getDatabase();
-    const add = db.prepare(`INSERT INTO url_cache (url, normalized_url, title, markdown, raw_html, metadata, links, images,
-      fetch_method, extractor_used, content_hash, fetched_at, expires_at)
-      VALUES (@url, @url, '', @md, @raw, '{}', '[]', '[]', 'http', @used, 'h', '2026-12-01 00:00:00', NULL)`);
-    add.run({ url: `${base}/api`, md: '{"a\\_b":1}', raw: '{"a_b":1}', used: 'turndown' });
-    add.run({ url: `${base}/page`, md: 'Page', raw: '<!doctype html><html><body>Page</body></html>', used: 'defuddle' });
-    add.run({ url: `${base}/doc.pdf`, md: 'Pdf text', raw: '', used: 'turndown' });
-    add.run({ url: `${base}/thread`, md: 'Thread', raw: 'thread text', used: 'site-specific' });
-    db.prepare("DELETE FROM schema_migrations WHERE name LIKE 'fork-%'").run();
+  describe('rows the old extractor damaged', () => {
+    const addRow = (path: string, raw: string, used: string, md = 'old text') => getDatabase().prepare(`INSERT INTO url_cache
+      (url, normalized_url, title, markdown, raw_html, metadata, links, images, fetch_method, extractor_used, content_hash, fetched_at, expires_at)
+      VALUES (?, ?, '', ?, ?, '{}', '[]', '[]', 'http', ?, 'h', datetime('now'), NULL)`)
+      .run(`${base}/${path}`, `${base}/${path}`, md, raw, used);
 
-    applyMigrations(db, { vecLoaded: false });
+    it('are read again by a live fetch and by search enrichment, and are not deleted', async () => {
+      addRow('api', '{"a_b":1}', 'turndown', '{"a\\_b":1}');
+      expect(getCachedContent(`${base}/api`)).toBeNull();
+      expect(lookupEnrichmentCache(`${base}/api`, {})).toBeNull();
+      expect(getDatabase().prepare('SELECT count(*) AS n FROM url_cache').get()).toEqual({ n: 1 });
+      const live = await fetchPage({ url: `${base}/api` });
+      expect(live).toMatchObject({ cached: false, markdown: '```json\n' + json + '\n```' });
+      expect((await fetchPage({ url: `${base}/api` })).cached).toBe(true);
+    });
 
-    expect(getCachedContent(`${base}/api`)).toBeNull();
-    for (const path of ['page', 'doc.pdf', 'thread']) expect(getCachedContent(`${base}/${path}`)).not.toBeNull();
-    expect((await fetchPage({ url: `${base}/api` })).markdown).toBe('```json\n' + json + '\n```');
-    applyMigrations(db, { vecLoaded: false });
-    expect(getCachedContent(`${base}/api`)).not.toBeNull();
+    it('are served, with a warning, when only the cache may be read', async () => {
+      addRow('tool.py', 'def a_b():\n    pass\n', 'defuddle', 'def a\\_b(): pass');
+      const page = await fetchPage({ url: `${base}/tool.py`, mode: 'cache' });
+      expect(page).toMatchObject({ cached: true, markdown: 'def a\\_b(): pass' });
+      expect(page.warning).toMatch(/line breaks/);
+    });
+
+    it('do not include HTML, PDF, plugin or new rows', () => {
+      addRow('page', '<!doctype html><html><body>Page</body></html>', 'defuddle');
+      addRow('doc.pdf', '', 'turndown');
+      addRow('thread', 'thread text', 'site-specific');
+      addRow('new', '{"a":1}', 'raw');
+      for (const path of ['page', 'doc.pdf', 'thread', 'new']) expect(getCachedContent(`${base}/${path}`)).not.toBeNull();
+    });
   });
 });

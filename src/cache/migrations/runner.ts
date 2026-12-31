@@ -1,6 +1,5 @@
 import type Database from 'better-sqlite3';
 import { createLogger } from '../../logger.js';
-import { wasMangledRow } from '../../extraction/raw-body.js'; // fork: raw bodies
 
 const log = createLogger('cache');
 
@@ -287,25 +286,6 @@ export const MIGRATIONS: Migration[] = [
       if (!names.has('solved_route')) {
         db.exec('ALTER TABLE domain_routing ADD COLUMN solved_route TEXT');
       }
-    },
-  },
-  {
-    // fork: raw bodies. JSON, source code, Markdown and other text was cached
-    // after the HTML extractor had damaged it. Drop those rows once, so the next
-    // fetch reads the page again. HTML, PDF and site-extractor rows are kept.
-    name: 'fork-001-drop-mangled-text-rows',
-    sql: '',
-    postStep: (db) => {
-      const cols = db.pragma('table_info(url_cache)') as Array<{ name: string }>;
-      if (!cols.some((c) => c.name === 'raw_html')) return; // no table, or a bare test one
-      const rows = db.prepare(
-        "SELECT id, url, substr(raw_html, 1, 4096) AS head FROM url_cache WHERE raw_html <> '' AND extractor_used IN ('defuddle', 'readability', 'turndown')",
-      ).iterate() as IterableIterator<{ id: number; url: string; head: string }>;
-      const mangled: number[] = [];
-      for (const row of rows) if (wasMangledRow(row.url, row.head)) mangled.push(row.id);
-      const drop = db.prepare('DELETE FROM url_cache WHERE id = ?');
-      for (const id of mangled) drop.run(id);
-      if (mangled.length > 0) log.info('dropped damaged text rows from the cache', { rows: mangled.length });
     },
   },
 ];

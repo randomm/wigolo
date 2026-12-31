@@ -3,6 +3,7 @@ import { getDatabase } from './db.js';
 import { getConfig } from '../config.js';
 import { createLogger } from '../logger.js';
 import { normaliseEngineList } from '../util/engine-list.js';
+import { isMangledRow } from '../extraction/raw-body.js'; // fork: raw bodies
 import type { RawFetchResult, ExtractionResult, CachedContent, SearchResultItem, CacheStats, ContentCompleteness } from '../types.js';
 
 const log = createLogger('cache');
@@ -222,7 +223,9 @@ function rowToCachedContent(row: DbRow): CachedContent {
   };
 }
 
-export function getCachedContent(url: string): CachedContent | null {
+// fork: a row whose text the HTML extractor damaged is a miss, so the page is
+// read again. `allowMangled` returns it all the same, for a cache-only read.
+export function getCachedContent(url: string, opts: { allowMangled?: boolean } = {}): CachedContent | null {
   const db = getDatabase();
   const normalizedUrl = normalizeUrl(url);
 
@@ -230,7 +233,8 @@ export function getCachedContent(url: string): CachedContent | null {
     SELECT * FROM url_cache WHERE url = ? OR normalized_url = ? LIMIT 1
   `).get(url, normalizedUrl) as DbRow | undefined;
 
-  return row ? rowToCachedContent(row) : null;
+  const cached = row ? rowToCachedContent(row) : null;
+  return cached && !opts.allowMangled && isMangledRow(cached) ? null : cached;
 }
 
 // fork: diff content_hash lookup selects the newest cached full-body row.

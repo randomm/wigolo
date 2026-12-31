@@ -2,7 +2,7 @@
 // CSV, YAML) are returned as the server sent them. The HTML extractor collapsed
 // their line breaks, escaped their punctuation and decoded `&copy` inside URLs.
 
-import type { ExtractionResult } from '../types.js';
+import type { CachedContent, ExtractionResult } from '../types.js';
 import { extractLinksAndImages, longestBacktickRun, resolveRelativeUrls } from './markdown.js';
 
 export interface RawBody {
@@ -188,4 +188,11 @@ export function wasMangledRow(url: string, bodyStart: string): boolean {
     return namesFile(url) || /^\s*<(?:\?xml|\?php|rss|feed|rdf:RDF)\b/i.test(bodyStart);
   }
   return lang !== undefined || !/<(?:!doctype\s+html|html|body)\b/i.test(bodyStart);
+}
+
+const HTML_EXTRACTORS = new Set(['defuddle', 'readability', 'turndown']);
+
+/** `wasMangledRow` for a row as the cache returns it. */
+export function isMangledRow(row: Pick<CachedContent, 'url' | 'rawHtml' | 'extractorUsed'>): boolean {
+  return HTML_EXTRACTORS.has(row.extractorUsed) && wasMangledRow(row.url, (row.rawHtml ?? '').slice(0, 4096));
 }

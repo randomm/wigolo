@@ -6,7 +6,7 @@ import type { SmartRouter } from '../fetch/router.js';
 import { getExtractProvider } from '../providers/extract-provider.js';
 import { getCachedContent, cacheContent, isCacheUsable } from '../cache/store.js';
 import { getConfig } from '../config.js';
-import { detectRawBody } from '../extraction/raw-body.js';
+import { detectRawBody, isMangledRow } from '../extraction/raw-body.js';
 import { extractLinksAndImages, extractLinkDetails, extractSection } from '../extraction/markdown.js';
 import { detectChange } from '../cache/change-detector.js';
 import { getEmbeddingService } from '../embedding/embed.js';
@@ -361,7 +361,10 @@ export async function handleFetch(
     // fetch fresh, never replay a stale cached row (which may carry a
     // previously-cached anti-bot 403 body). Treat it like force_refresh.
     if (!input.force_refresh && mode !== 'stealth') {
-      const cached = getCachedContent(input.url);
+      // fork: damaged text is better than none when only the cache may be read.
+      const cached = mode === 'cache'
+        ? getCachedContent(input.url, { allowMangled: true })
+        : getCachedContent(input.url);
       if (cached && (!input.actions || input.actions.length === 0)) {
         const staleMaxSeconds = mode === 'cache' ? getConfig().fastStaleMaxHours * 3600 : 0;
         const { usable, stale } = isCacheUsable(cached, { staleMaxSeconds });
@@ -380,6 +383,7 @@ export async function handleFetch(
           log.info('Serving from cache', { url: input.url, stale, shellCached });
           const { out, body } = formatCachedResponse(cached, input);
           if (stale) out.stale = true;
+          if (mode === 'cache' && isMangledRow(cached)) out.warning = MANGLED_ROW_WARNING; // fork
           await attachEvidence(out, input, body);
           return { ok: true, data: stampTime(out) };
         }
