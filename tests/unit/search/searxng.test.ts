@@ -94,4 +94,17 @@ describe('SearxngClient', () => {
     const undated = results.find(r => r.title === 'TypeScript: Handbook');
     expect(undated?.published_date).toBeUndefined();
   });
+
+  it('drops links without a host, which nothing can open', async () => {
+    const row = (url: string) => ({ url, title: 'T', content: 'text' });
+    vi.stubGlobal('fetch', async () => Response.json({
+      results: [row('http:///url?opi=1&q=CAES'), row('https://example.com/a'), row('https:///url?q=x')],
+    }));
+    try {
+      const results = await new SearxngClient('http://127.0.0.1:1').search('q');
+      expect(results.map((r) => r.url)).toEqual(['https://example.com/a']);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
