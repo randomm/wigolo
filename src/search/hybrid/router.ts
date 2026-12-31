@@ -16,7 +16,7 @@ import { renderCitationsXml } from '../citations.js';
 import { canonicalResultUrl } from '../dedup.js';
 import { mergeResults } from './merge.js';
 import { classifyError } from '../core/engine-warnings.js';
-import { capMergedPageReads } from '../page-read.js';
+import { capMergedPageReads, noteIncludeContentDeprecated } from '../page-read.js';
 import { readObjectiveTargets, readsFollowObjective, restorePageReads } from '../objective-reads.js';
 import { searchReadOptions } from '../core/core-provider.js';
 import { applyEvidenceDefault } from '../evidence.js';
@@ -205,6 +205,19 @@ export class HybridSearchProvider implements SearchProvider {
       total_time_ms: totalTime,
       fallback_signal: signalLabel,
     };
+
+    // fork: core found nothing, so its warning and notice describe a search that
+    // failed. The fallback answered; its own warning is added below.
+    if (coreResult.data.results.length === 0 && merged.results.length > 0) {
+      delete data.warning;
+      delete data.notice;
+      noteIncludeContentDeprecated(input, data);
+      const fallback = searxngResult.data;
+      if (fallback.answer) {
+        data.answer = fallback.answer;
+        data.citations = fallback.citations;
+      }
+    }
 
     // Each backend read its own objective top N; the merge can rank a page
     // neither read into the top N, so the merged reply reads its own.

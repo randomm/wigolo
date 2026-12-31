@@ -34,7 +34,7 @@ const web = rows('searxng', 'web.example', 5).map((r, i) => ({ ...r, url: `https
 let sidecar: ReturnType<typeof vi.fn>;
 const search = async (input: Partial<SearchInput> = {}) => {
   const hybrid = new HybridSearchProvider(new CoreSearchProvider(), new LegacySearxngProvider());
-  const out = await hybrid.search({ query, max_results: 5, ...input }, {
+  const out = await hybrid.search({ query, max_results: 5, category: 'general', ...input }, {
     engines: [{ name: 'searxng', search: sidecar as unknown as SearchEngine['search'] }],
     router: undefined as never,
   });

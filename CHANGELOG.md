@@ -26,6 +26,7 @@
 - **fork** Searches still running when `research` reaches its time limit are cancelled, and the last-resort browser search no longer runs past the search deadline.
 
 ### Fixed
+- **fork** In hybrid mode, results found by the aggregator no longer carry the warning or notice of the direct engines' failed attempt, such as "all engines failed or no results". With `format: "answer"` such a search now returns the aggregator's answer instead of none.
 - **fork** The Wikipedia engine finds articles for questions and sentences. It asked for title completions before, which return nothing for most queries. It drops operators Wikipedia does not know, asks nothing when `site:` or the domain filters leave Wikipedia out, and sends requests at least 6 seconds apart.
 - **fork** Articles that only Wikipedia returned no longer count as an answer from the web. In hybrid mode the aggregator is still asked and its pages come first; the articles fill the places left, and are returned when the aggregator fails. In every mode, web pages that match as well rank above them. Searches that name the engine or the site are unaffected.
 - **fork** Czech and Slovak pages no longer take the first places of English searches that go through the aggregator. A page that is clearly in neither English nor the language of the query moves below the other results; none is dropped. Setting `language` turns this off.
