@@ -21,7 +21,7 @@ import { runSynthesis } from '../answer-synthesis.js';
 import { applyEvidenceDefault } from '../evidence.js';
 import { normalizeQueries, fanOutSearch, synthesizeIntent, expandIfSingle, hasGeneratedSuffix } from '../multi-query.js';
 import { withSearchStatus, type EngineCounts } from '../status.js';
-import { filterByLanguageWithFallback } from '../language-filter.js';
+import { demoteOtherLanguages, filterByLanguageWithFallback } from '../language-filter.js';
 import { hasRecencyIntent } from '../reranker/recency.js';
 import { buildSearchCacheKey, cacheSearchResults, getCachedSearchResults } from '../../cache/store.js';
 import { normaliseEngineList } from '../../util/engine-list.js';
@@ -434,7 +434,7 @@ async function runLegacyBatch(input: SearchInput, ctx: SearchContext, errors: st
       onReranked: () => { rescored = true; },
     });
     if (mode !== 'cache') merged = await validateLinks(merged);
-    merged = merged.slice(0, maxResults);
+    merged = demoteOtherLanguages(input.query, merged, input.language).slice(0, maxResults); // fork
 
     let results: SearchResultItem[] = merged.map(m => restoreScript({
       title: m.title,
@@ -693,7 +693,7 @@ async function runLegacyBatch(input: SearchInput, ctx: SearchContext, errors: st
 
   if (mode !== 'cache') merged = await validateLinks(merged);
 
-  merged = merged.slice(0, maxResults);
+  merged = demoteOtherLanguages(queryStr, merged, input.language).slice(0, maxResults); // fork
 
   let results: SearchResultItem[] = merged.map(m => restoreScript({
     title: m.title,

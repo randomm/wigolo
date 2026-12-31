@@ -1,6 +1,7 @@
 import type { SearchEngine, SearchEngineOptions, RawSearchResult } from '../types.js';
 import { getConfig } from '../config.js';
 import { createLogger } from '../logger.js';
+import { demoteOtherLanguages } from './language-filter.js';
 
 const log = createLogger('search');
 
@@ -111,7 +112,7 @@ export class SearxngClient implements SearchEngine {
       throw new Error(`no results; ${blocked.map(([name, why]) => `${name}: ${why}`).join(', ')}`);
     }
 
-    return data.results.slice(0, maxResults).map((r, i) => {
+    const rows = data.results.map((r, i): RawSearchResult => {
       const published = r.publishedDate ?? r.pubdate ?? undefined;
       return {
         title: r.title,
@@ -122,5 +123,7 @@ export class SearxngClient implements SearchEngine {
         ...(published ? { published_date: published } : {}),
       };
     });
+    // fork: before the cut, or unasked Czech pages take the places of English ones.
+    return demoteOtherLanguages(options.originalQuery ?? query, rows, options.language).slice(0, maxResults);
   }
 }

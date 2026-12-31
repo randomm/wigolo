@@ -26,6 +26,7 @@
 - **fork** Searches still running when `research` reaches its time limit are cancelled, and the last-resort browser search no longer runs past the search deadline.
 
 ### Fixed
+- **fork** Czech and Slovak pages no longer take the first places of English searches that go through the aggregator. A page that is clearly in neither English nor the language of the query moves below the other results; none is dropped. Setting `language` turns this off.
 - **fork** A query that names the current year or says "latest" or "new" no longer sends a hidden one-week filter to the aggregator. The aggregator leaves out every engine without a time filter, so these searches often came back empty. Only a `time_range`, `from_date` or `to_date` you set is sent.
 - **fork** A page that spells a model control token such as `<|im_start|>` no longer fails to load. Model cards often do.
 - **fork** When every engine behind the aggregator is blocked, the search is reported as failed, with the reasons, instead of as empty.

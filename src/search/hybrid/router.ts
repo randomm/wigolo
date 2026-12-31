@@ -187,6 +187,8 @@ export class HybridSearchProvider implements SearchProvider {
     const merged = mergeResults(coreResult.data, searxngResult.data, {
       maxResults: input.max_results,
       scriptSources: callContext.scriptSources,
+      queries: input.query,
+      language: input.language,
     });
 
     const totalTime = Math.max(

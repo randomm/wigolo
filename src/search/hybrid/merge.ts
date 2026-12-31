@@ -1,4 +1,5 @@
 import { copyScript, mergeScript } from '../bing-script.js';
+import { demoteOtherLanguages } from '../language-filter.js';
 import { canonicalResultUrl, scriptByUrl } from '../dedup.js';
 import {
   buildRankMap,
@@ -16,6 +17,10 @@ const RRF_K = 60;
 export interface MergeOptions {
   maxResults?: number;
   scriptSources?: Map<string, object>;
+  /** fork: the caller's query and language, to keep pages in another language
+   * that only the sidecar found below the rest. */
+  queries?: string | readonly string[];
+  language?: string;
 }
 
 export interface MergeOutcome {
@@ -88,7 +93,13 @@ export function mergeResults(
     typeof options.maxResults === 'number' && options.maxResults >= 0
       ? options.maxResults
       : ordered.length;
-  const results = ordered.slice(0, cap);
+  const fromCore = new Set(coreKeys);
+  const results = demoteOtherLanguages(
+    options.queries ?? [],
+    ordered,
+    options.language,
+    (r) => options.queries !== undefined && !fromCore.has(canonicalResultUrl(r.url).key),
+  ).slice(0, cap);
 
   const enginesSet = new Set<string>([
     ...core.engines_used,
