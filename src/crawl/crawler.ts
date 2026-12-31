@@ -14,12 +14,52 @@ import { probeSitemap } from './sitemap-first.js';
 import { isIndexingEnabled, enqueueIndexCrawl } from './index-to-vec.js';
 import { getConfig } from '../config.js';
 import { createLogger } from '../logger.js';
-import { isShuttingDown } from '../util/shutdown.js';
+import { delayUnlessShutdown, isShuttingDown } from '../util/shutdown.js';
 
 const log = createLogger('crawl');
 
-export type FetchFn = (url: string) => Promise<FetchOutput>;
+export type FetchFn = (url: string) => Promise<FetchOutput & { retry_after_seconds?: number }>;
 export type RawFetchFn = (url: string) => Promise<RawFetchResult>;
+
+// fork: 429. The pauses one crawl may still wait out, the hosts it has given up
+// on, and the pages it could not get.
+class CrawlFailures {
+  readonly pages: NonNullable<CrawlOutput['failed_pages']> = [];
+  private readonly closedHosts = new Set<string>();
+  private readonly maxWaitMs = getConfig().crawlCooldownMaxMs;
+  private leftMs = 2 * this.maxWaitMs;
+
+  add(url: string, error: string, httpStatus?: number): void {
+    this.pages.push({ url, error, ...(httpStatus !== undefined ? { http_status: httpStatus } : {}) });
+  }
+
+  /** Records `url` and returns true when its host asked for a longer pause than a crawl waits. */
+  skip(url: string): boolean {
+    const { hostname } = new URL(url);
+    if (!this.closedHosts.has(hostname)) return false;
+    this.add(url, `Not fetched: ${hostname} is limiting requests`, 429);
+    return true;
+  }
+
+  /** Waits out the pause; false when it is too long, and the host is then closed. */
+  async waitOut(url: string, seconds: number): Promise<boolean> {
+    const ms = Math.max(1, seconds) * 1000;
+    if (ms > this.maxWaitMs || ms > this.leftMs) {
+      this.closedHosts.add(new URL(url).hostname);
+      return false;
+    }
+    this.leftMs -= ms;
+    await delayUnlessShutdown(ms);
+    return !isShuttingDown();
+  }
+
+  report(): Pick<CrawlOutput, 'failed' | 'failed_pages'> {
+    return this.pages.length > 0 ? { failed: this.pages.length, failed_pages: this.pages } : {};
+  }
+}
+
+/** fork: how often one page is asked for again after a 429. */
+const MAX_RATE_LIMIT_RETRIES = 2;
 
 export class Crawler {
   private fetchFn: FetchFn;
@@ -63,6 +103,18 @@ export class Crawler {
     return this.crawlTraversal(input, seedOrigin, maxDepth, maxPages, traversalStrategy, robotsParser);
   }
 
+  // fork: ask again for a page the site refused with a 429, after its pause.
+  private async fetchPatiently(url: string, failures: CrawlFailures): ReturnType<FetchFn> {
+    let result = await this.fetchFn(url);
+    for (let retry = 0; retry < MAX_RATE_LIMIT_RETRIES; retry++) {
+      if (!result.error || result.retry_after_seconds === undefined) break;
+      if (!(await failures.waitOut(url, result.retry_after_seconds))) break;
+      this.rateLimiter.recordResponse(new URL(url).hostname, 429);
+      result = await this.fetchFn(url);
+    }
+    return result;
+  }
+
   private robotsTxtContent: string | null = null;
 
   private async fetchRobots(origin: string): Promise<RobotsParser | null> {
@@ -94,6 +146,7 @@ export class Crawler {
   ): Promise<CrawlOutput> {
     const visited = new Set<string>();
     const pages: CrawlResultItem[] = [];
+    const failures = new CrawlFailures(); // fork: 429
     const allLinks: LinkEdge[] = [];
     // track which (from, fragment-stripped to) pairs we've already emitted
     // into the link graph so /foo, /foo#a, /foo#b collapse to ONE edge.
@@ -128,6 +181,7 @@ export class Crawler {
         log.debug('Blocked by robots.txt', { url });
         continue;
       }
+      if (failures.skip(url)) continue; // fork: 429
 
       // Rate limit
       const release = await this.rateLimiter.acquire(url);
@@ -139,9 +193,10 @@ export class Crawler {
 
       let fetchResult: FetchOutput;
       try {
-        fetchResult = await this.fetchFn(url);
+        fetchResult = await this.fetchPatiently(url, failures); // fork: 429
       } catch (err) {
         log.warn('Fetch failed during crawl', { url, error: String(err) });
+        failures.add(url, err instanceof Error ? err.message : String(err)); // fork
         release();
         continue;
       }
@@ -156,6 +211,7 @@ export class Crawler {
 
       if (fetchResult.error) {
         log.warn('Fetch returned error', { url, error: fetchResult.error });
+        failures.add(url, fetchResult.error, fetchResult.http_status); // fork
         continue;
       }
 
@@ -223,6 +279,7 @@ export class Crawler {
       pages,
       total_found: visited.size,
       crawled: pages.length,
+      ...failures.report(), // fork
       ...(input.extract_links ? { links: allLinks } : {}),
     };
   }
@@ -302,6 +359,7 @@ export class Crawler {
 
     const totalFound = filtered.length;
     const pages: CrawlResultItem[] = [];
+    const failures = new CrawlFailures(); // fork: 429
     const allLinks: LinkEdge[] = [];
     // see crawlTraversal — same dedup key used here so the sitemap path
     // emits one edge per (from, canonical-to) pair.
@@ -323,6 +381,7 @@ export class Crawler {
       slots--;
 
       if (robotsParser && !robotsParser.isAllowed(new URL(url).pathname)) continue;
+      if (failures.skip(url)) continue; // fork: 429
       fetches++;
 
       const release = await this.rateLimiter.acquire(url);
@@ -332,7 +391,7 @@ export class Crawler {
       }
 
       try {
-        const result = await this.fetchFn(url);
+        const result = await this.fetchPatiently(url, failures); // fork: 429
         release();
 
         if (typeof result.http_status === 'number') {
@@ -340,6 +399,7 @@ export class Crawler {
         }
 
         const finalCanonical = canonicalForCrawl(result.url);
+        if (result.error) failures.add(url, result.error, result.http_status); // fork
         if (!result.error && emitted.has(finalCanonical)) {
           slots++;
         } else if (!result.error) {
@@ -366,6 +426,7 @@ export class Crawler {
       } catch (err) {
         release();
         log.warn('Sitemap fetch failed', { url, error: String(err) });
+        failures.add(url, err instanceof Error ? err.message : String(err)); // fork
       }
     }
 
@@ -373,6 +434,7 @@ export class Crawler {
       pages,
       total_found: totalFound,
       crawled: pages.length,
+      ...failures.report(), // fork
       ...(input.extract_links ? { links: allLinks } : {}),
     };
   }

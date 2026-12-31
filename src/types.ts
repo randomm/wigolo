@@ -1156,6 +1156,9 @@ export interface CrawlOutput {
   crawled: number;
   /** Pages fetched but excluded from `pages` due to max_total_chars budget. */
   dropped_over_budget?: number;
+  /** fork: how many pages could not be fetched, and the first of them. */
+  failed?: number;
+  failed_pages?: Array<{ url: string; error: string; http_status?: number }>;
   links?: LinkEdge[];
   error?: string;
 }

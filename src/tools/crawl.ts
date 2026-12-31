@@ -32,6 +32,8 @@ const MAX_TOKENS_OUT_CEILING = 60000;
 // Per-page floor so a page with real markdown is never emptied while an earlier
 // page kept content, even when the shared budget is exhausted.
 const MIN_TOKENS_PER_PAGE = 256;
+// fork: a site full of dead links must not fill the response with them.
+const MAX_FAILED_LISTED = 50;
 
 // fork: sitemaps and links are the crawled site's own text, so every URL they name
 // gets the seed's check. A crawl that did not start on loopback may not reach it.
@@ -94,6 +96,7 @@ export async function handleCrawl(
           // plus the solve-ladder provenance — the three travel together, and a
           // per-adapter subset is how the surfaces drift apart.
           ...(typeof r.http_status === 'number' ? { http_status: r.http_status } : {}),
+          ...(r.retry_after_seconds !== undefined ? { retry_after_seconds: r.retry_after_seconds } : {}), // fork: 429
           ...(r.challenge_class !== undefined ? { challenge_class: r.challenge_class } : {}),
           ...(r.solve_method !== undefined ? { solve_method: r.solve_method } : {}),
         };
@@ -152,6 +155,7 @@ export async function handleCrawl(
       total_found: result.total_found,
       crawled: budgetedPages.length,
       ...(droppedOverBudget > 0 ? { dropped_over_budget: droppedOverBudget } : {}),
+      ...(result.failed ? { failed: result.failed, failed_pages: result.failed_pages?.slice(0, MAX_FAILED_LISTED) } : {}), // fork
       ...(result.links ? { links: result.links } : {}),
     };
 
