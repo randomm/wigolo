@@ -91,6 +91,14 @@ describe('demoteOtherLanguages', () => {
     expect(ids(demoteOtherLanguages(query, [page('cs', title, snippet), page('en', enTitle, enSnippet)]))).toEqual(['en', 'cs']);
   });
 
+  it('stays fast on a very long query and pages', () => {
+    const many = (word: string) => Array.from({ length: 20_000 }, (_, i) => `${word}${String.fromCharCode(97 + (i % 26), 97 + ((i / 26) % 26), 97 + ((i / 676) % 26))}`).join(' ');
+    const start = performance.now();
+    demoteOtherLanguages(many('query'), [page('cs', 'Účinnost čerpadla při zimě', many('řeč')), ...Array.from({ length: 5 }, (_, i) => page(`en${i}`, 'x', many('page')))]);
+    demoteOtherLanguages('a'.repeat(500_000), [page('cs', cs.title, 'ě'.repeat(500_000)), en1]);
+    expect(performance.now() - start).toBeLessThan(1_000);
+  });
+
   it('does nothing when the caller set a language', () => {
     expect(ids(demoteOtherLanguages('how to choose running shoes', [cs, en1], 'en'))).toEqual(['cs', 'en1']);
   });

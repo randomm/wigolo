@@ -208,6 +208,9 @@ const ENGLISH_ONLY = new Set([
 ]);
 const ENGLISH_SHARED = new Set(['and', 'are', 'best', 'can', 'do', 'for', 'in', 'is', 'it', 'of', 'on', 'or', 'to']);
 
+/** Enough to tell the language; longer text only costs time. */
+const MAX_JUDGED_CHARS = 1_000;
+const judged = (text: string): string => text.slice(0, MAX_JUDGED_CHARS);
 const wordsOf = (text: string): string[] => [...new Set(text.normalize('NFC').toLowerCase().match(/\p{L}+/gu) ?? [])];
 const isAccented = (word: string): boolean => /[^a-z]/u.test(word);
 const unaccented = (word: string): string => word.normalize('NFD').replace(/\p{M}/gu, '');
@@ -280,8 +283,8 @@ export function demoteOtherLanguages<T extends { title: string; snippet: string;
   eligible: (result: T) => boolean = () => true,
 ): T[] {
   if (language || results.length < 2) return results;
-  const asked = typeof queries === 'string' ? [queries] : queries;
-  const pages = results.map((r) => `${r.title} ${r.snippet}`);
+  const asked = (typeof queries === 'string' ? [queries] : queries).map(judged);
+  const pages = results.map((r) => judged(`${r.title} ${r.snippet}`));
   const langs = pages.map(strongOtherLanguage);
   if (langs.every((lang) => lang === null)) return results;
   const englishPages = pages

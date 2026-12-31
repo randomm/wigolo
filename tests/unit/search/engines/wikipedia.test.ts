@@ -54,6 +54,14 @@ describe('WikipediaEngine', () => {
     expect(r.snippet).toBe('The C&C "x" isn\'t <b> &lt; 5 km – end');
   });
 
+  it('cleans a hostile snippet in linear time', () => {
+    for (const part of ['<', '&', '&#', '< ', '&a']) {
+      const start = performance.now();
+      engine.parseResults(body(hit('A', part.repeat(200_000))), 10);
+      expect(performance.now() - start).toBeLessThan(1_000);
+    }
+  });
+
   it.each([
     ['Next.js', 'Next.js'],
     ['Mercury (planet)', 'Mercury_(planet)'],

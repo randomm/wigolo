@@ -41,7 +41,7 @@ const NAMED_ENTITIES: Readonly<Record<string, string>> = { amp: '&', lt: '<', gt
 
 function plainText(html: string): string {
   return html
-    .replace(/<[^>]*>/g, '')
+    .replace(/<[^<>]*>/g, '') // `<` ends the scan too, or a run of them takes quadratic time
     .replace(/&(?:#(\d{1,7})|#x([0-9a-f]{1,6})|([a-z]+));/gi, (whole, dec?: string, hex?: string, name?: string) => {
       if (name) return NAMED_ENTITIES[name.toLowerCase()] ?? whole;
       const code = dec ? Number(dec) : parseInt(hex!, 16);
