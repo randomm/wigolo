@@ -16,7 +16,7 @@ import { renderCitationsXml } from '../citations.js';
 import { canonicalResultUrl } from '../dedup.js';
 import { mergeResults } from './merge.js';
 import { classifyError } from '../core/engine-warnings.js';
-import { capMergedPageReads } from '../page-read.js';
+import { capMergedPageReads, noteIncludeContentDeprecated } from '../page-read.js';
 import { readObjectiveTargets, readsFollowObjective, restorePageReads } from '../objective-reads.js';
 import { searchReadOptions } from '../core/core-provider.js';
 import { applyEvidenceDefault } from '../evidence.js';
@@ -187,6 +187,9 @@ export class HybridSearchProvider implements SearchProvider {
     const merged = mergeResults(coreResult.data, searxngResult.data, {
       maxResults: input.max_results,
       scriptSources: callContext.scriptSources,
+      queries: input.query,
+      language: input.language,
+      asked: input,
     });
 
     const totalTime = Math.max(
@@ -203,6 +206,58 @@ export class HybridSearchProvider implements SearchProvider {
       total_time_ms: totalTime,
       fallback_signal: signalLabel,
     };
+
+    // fork: core found nothing, or only articles that now rank below the
+    // fallback's pages. Its warning and notice describe a search that failed or
+    // the answer that is replaced here; the fallback's own warning is added below.
+    const fallback = searxngResult.data;
+    const replaced = fallback.results.length > 0 && (coreResult.data.results.length === 0 || fired.includes('partial_index_only'));
+    if (replaced) {
+      delete data.warning;
+      delete data.notice;
+      noteIncludeContentDeprecated(input, data);
+      for (const field of [
+        'answer', 'citations', 'citations_xml', 'evidence',
+        'synthesis_status', 'synthesis_provider', 'synthesis_model', 'synthesis_advice',
+      ] as const) delete data[field];
+      const { answer, citations, citations_xml, evidence } = fallback;
+      Object.assign(data, { ...(answer && { answer }), ...(evidence && { evidence }), ...(citations_xml && { citations_xml }) });
+      if (citations?.length) data.citations = citations;
+      else if (coreResult.data.citations?.length) {
+        data.citations = data.results.map(({ url, title, snippet }, i) => ({ index: i + 1, url, title, snippet }));
+      }
+      if (input.citation_format === 'anthropic_tags' && data.citations && !data.citations_xml) {
+        data.citations_xml = renderCitationsXml(data.citations);
+      }
+    }
+
+    // fork: the merge cuts and reorders, so a page the fallback cites may not be
+    // among the results. What cites one is written again from the merged rows.
+    // Elsewhere core's own answer stands, as upstream has it.
+    const rowKey = (url: string): string => canonicalResultUrl(url).key;
+    const shown = new Set(data.results.map((r) => rowKey(r.url)));
+    if (replaced && [...(data.citations ?? []), ...(data.evidence ?? [])].some((c) => !shown.has(rowKey(c.url)))) {
+      const { citations: oldCitations, evidence: oldEvidence } = data;
+      delete data.citations;
+      delete data.citations_xml;
+      delete data.evidence;
+      if (data.answer) {
+        const rebuilt = buildStructuredFallback(data.results, data.query);
+        for (const field of ['answer', 'synthesis_status', 'synthesis_provider', 'synthesis_model', 'synthesis_advice'] as const) delete data[field];
+        if (rebuilt.answer) Object.assign(data, { answer: rebuilt.answer, citations: rebuilt.citations });
+      } else if (oldEvidence) {
+        await applyEvidenceDefault(input, data, data.results, data.query);
+      }
+      const { citations } = data as SearchOutput;
+      if (oldCitations && !data.answer && !citations?.length) {
+        data.citations = data.results.map(({ url, title, snippet }, i) => ({ index: i + 1, url, title, snippet }));
+      }
+      if (input.citation_format === 'anthropic_tags' && data.citations && !data.citations_xml) {
+        data.citations_xml = renderCitationsXml(data.citations);
+      }
+    }
+    // So that an answer citing a page the last filter drops is written again.
+    if (replaced && data.answer) callContext.scriptFilterStats?.sourceUrls?.push(...(data.citations ?? []).map((c) => c.url));
 
     // Each backend read its own objective top N; the merge can rank a page
     // neither read into the top N, so the merged reply reads its own.

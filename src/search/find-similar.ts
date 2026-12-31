@@ -5,7 +5,7 @@ import type {
   SearchEngine,
   CachedContent,
 } from '../types.js';
-import type { SmartRouter } from '../fetch/router.js';
+import { isStageError, type SmartRouter } from '../fetch/router.js';
 import type { BackendStatus } from '../server/backend-status.js';
 import { extractKeyTerms, buildFTS5Query } from '../embedding/key-terms.js';
 import { reciprocalRankFusion, sortByRRFScore } from './rrf.js';
@@ -492,6 +492,8 @@ async function prepareSignalFromUrl(
   try {
     log.info('fetching URL for signal extraction', { url });
     const raw = await router.fetch(url, { renderJs: 'auto' });
+    // fork: a refused fetch has no page; the words of the address stand in for it below.
+    if (isStageError(raw)) throw new Error(raw.error);
     const extractor = await getExtractProvider();
     const extraction = await extractor.extract(raw.html, raw.finalUrl, {
       contentType: raw.contentType,
@@ -506,13 +508,25 @@ async function prepareSignalFromUrl(
     };
   } catch (err) {
     log.warn('failed to fetch URL for signal extraction', { url, error: String(err) });
-    const urlTerms = extractKeyTerms('', url);
+    // fork: the term extractor removes addresses, so it gets the words of this one.
+    const words = addressWords(url);
     return {
-      terms: urlTerms,
-      title: url,
+      terms: extractKeyTerms('', words),
+      title: words || url,
       inputUrl: url,
       inputNormalizedUrl: normalizedInputUrl,
     };
+  }
+}
+
+/** The words of an address's path, or of its host when the path has none. */
+function addressWords(url: string): string {
+  try {
+    const { hostname, pathname } = new URL(url);
+    const split = (text: string): string => text.replace(/\.(?:html?|php|aspx?|md|pdf)$/i, '').split(/[^\p{L}\p{N}]+/u).filter(Boolean).join(' ');
+    return split(decodeURIComponent(pathname)) || split(hostname.replace(/^www\./, '').replace(/\.[^.]+$/, ''));
+  } catch {
+    return '';
   }
 }
 
@@ -538,7 +552,7 @@ async function runEmbeddingSearch(
     // Hydrate with cached content and apply domain filters on the hydrated pool
     const hydrated: Array<{ entry: CachedContent | null; url: string; score: number }> = [];
     for (const { url: nUrl, score } of similar) {
-      const cached = getCachedContent(nUrl);
+      const cached = getCachedContent(nUrl, { allowMangled: true });
       hydrated.push({ entry: cached, url: nUrl, score });
     }
 

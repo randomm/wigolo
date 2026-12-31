@@ -40,7 +40,7 @@ Only fresh standalone searches check pages found solely through an automatic rew
 | `time_range` | enum | `day`/`week`/`month`/`year` — precision filter; undated pages pass through. |
 | `from_date` / `to_date` | string | Strict ISO date bounds (pair with a date-aware category). |
 | `exact_match` | boolean | Quoted-phrase semantics; non-matching results dropped. |
-| `country` / `language` | string | Advisory geographic/language hints. |
+| `country` / `language` | string | Advisory geographic/language hints. Without `language`, aggregator pages clearly in neither English nor the query's language are listed last. |
 | `search_depth` | enum | `ultra-fast` (cache-only, ≤300ms; when a call asks for page text and the cached results have none, it returns them with a `notice`), `fast` (engines only, ≤1s), `balanced` (default, no ML reranker), `deep` (opts into the ML reranker and reads result pages unless `read: 0`). |
 | `mode` | enum | `cache`, `default`, `stealth` (full browser for JS-heavy result pages). |
 | `format` | enum | `answer` / `stream_answer` request LLM synthesis (falls back to evidence when no LLM). |

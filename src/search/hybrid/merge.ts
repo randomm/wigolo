@@ -1,4 +1,6 @@
 import { copyScript, mergeScript } from '../bing-script.js';
+import { demoteOtherLanguages } from '../language-filter.js';
+import { asksForPartialIndex, isPartialIndexRow } from '../partial-index.js';
 import { canonicalResultUrl, scriptByUrl } from '../dedup.js';
 import {
   buildRankMap,
@@ -7,6 +9,7 @@ import {
 } from '../rrf.js';
 import type {
   EngineOutcomeSummary,
+  SearchInput,
   SearchOutput,
   SearchResultItem,
 } from '../../types.js';
@@ -16,6 +19,13 @@ const RRF_K = 60;
 export interface MergeOptions {
   maxResults?: number;
   scriptSources?: Map<string, object>;
+  /** fork: the caller's query and language, to keep pages in another language
+   * that only the sidecar found below the rest. */
+  queries?: string | readonly string[];
+  language?: string;
+  /** fork: the caller's engine and domain filters: articles they ask for keep
+   * their rank. */
+  asked?: Pick<SearchInput, 'search_engines' | 'include_domains'>;
 }
 
 export interface MergeOutcome {
@@ -84,11 +94,33 @@ export function mergeResults(
     }));
   }
 
+  // fork: articles that only core's encyclopedia engine found fill the places
+  // the sidecar's web pages leave free; rank fusion alone would alternate them.
+  const inSidecar = new Set(searxngKeys);
+  const articles = new Set(
+    core.results.filter(isPartialIndexRow).map((r) => canonicalResultUrl(r.url).key).filter((key) => !inSidecar.has(key)),
+  );
+  const isArticle = (r: SearchResultItem): boolean => articles.has(canonicalResultUrl(r.url).key);
+  const pages = ordered.filter((r) => !isArticle(r));
+  const askedFor = asksForPartialIndex(
+    { ...options.asked, query: [options.queries ?? []].flat() }, ordered.filter(isArticle).map((r) => r.url), 'some');
+  if (!askedFor && pages.length > 0 && pages.length < ordered.length) {
+    const lowest = Math.min(...pages.map((r) => r.relevance_score));
+    const below = ordered.filter(isArticle).map((r) => copyScript({ ...r, relevance_score: Math.min(r.relevance_score, lowest) }, r));
+    ordered.splice(0, ordered.length, ...pages, ...below);
+  }
+
   const cap =
     typeof options.maxResults === 'number' && options.maxResults >= 0
       ? options.maxResults
       : ordered.length;
-  const results = ordered.slice(0, cap);
+  const fromCore = new Set(coreKeys);
+  const results = demoteOtherLanguages(
+    options.queries ?? [],
+    ordered,
+    options.language,
+    (r) => options.queries !== undefined && !fromCore.has(canonicalResultUrl(r.url).key),
+  ).slice(0, cap);
 
   const enginesSet = new Set<string>([
     ...core.engines_used,

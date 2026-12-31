@@ -11,6 +11,7 @@ import {
   registerEngineMinInterval,
   MARGINALIA_MIN_INTERVAL_MS,
   MWMBL_MIN_INTERVAL_MS,
+  WIKIPEDIA_MIN_INTERVAL_MS,
   duckDuckGoMinIntervalMs,
   type EngineEntry,
 } from '../engine-base.js';
@@ -22,6 +23,7 @@ import { getPluginEngineEntries } from '../plugin-engines.js';
 // before the pool deadline is skipped.
 registerEngineMinInterval('marginalia', MARGINALIA_MIN_INTERVAL_MS);
 registerEngineMinInterval('mwmbl', MWMBL_MIN_INTERVAL_MS);
+registerEngineMinInterval('wikipedia', WIKIPEDIA_MIN_INTERVAL_MS); // fork
 // fork: DuckDuckGo answers a burst with a challenge and then blocks for ten
 // minutes or more. A search with no slot in time goes on without it.
 registerEngineMinInterval('duckduckgo', duckDuckGoMinIntervalMs());

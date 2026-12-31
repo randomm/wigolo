@@ -57,6 +57,8 @@ import { createLogger } from '../../logger.js';
 import type { Citation } from '../../types.js';
 import { isOffQuerySet, matchesCaller, namesSpecies, ownSnippets, withRankedSnippet, MIN_SET_SIZE, OFF_QUERY_REASON } from './off-query.js';
 import { withSearchStatus } from '../status.js';
+import { markPartialIndexRow, onlyPartialIndex } from '../partial-index.js';
+import { canonicalResultUrl } from '../dedup.js';
 
 const log = createLogger('search');
 
@@ -380,6 +382,12 @@ export class CoreSearchProvider implements SearchProvider {
     // vertical starved and backfilled from general). Surfaced on engine_pool.
     const poolReasons = new Set<string>();
     let pageTextNotCached = false;
+    // fork: pages only an engine that covers part of the web returned.
+    const partialIndexUrls = new Set<string>();
+    const resultKey = (url: string): string => canonicalResultUrl(url).key;
+    const markPartialIndex = (): void => {
+      for (const it of items) if (partialIndexUrls.has(resultKey(it.url))) markPartialIndexRow(it);
+    };
 
     if (!input.force_refresh) {
       try {
@@ -551,10 +559,16 @@ export class CoreSearchProvider implements SearchProvider {
               result_count: o.results.length,
               ...(o.error ? { error: o.error } : {}),
               ...(o.skipped ? { skipped: true } : {}),
+              ...(o.partialIndex ? { partial_index: true } : {}),
             });
           }
         }
       }
+
+      const allOutcomes = dispatches.flatMap((d) => d.outcomes ?? []);
+      for (const o of allOutcomes) if (o.partialIndex) for (const r of o.results) partialIndexUrls.add(resultKey(r.url));
+      for (const o of allOutcomes) if (!o.partialIndex) for (const r of o.results) partialIndexUrls.delete(resultKey(r.url));
+      const partialIndexEngines = new Set(allOutcomes.filter((o) => o.partialIndex).map((o) => o.engine));
 
       // Always emit richer engine_telemetry. Aggregate by engine name across
       // dispatches (multi-query): sum latency, result_count, dedup_kept.
@@ -741,7 +755,9 @@ export class CoreSearchProvider implements SearchProvider {
       // from pages sharing only generic words, so the local reranker, when it is
       // already on disk, rejects those. Error queries keep the token damp above;
       // non-English queries and arrays of phrasings rank as before.
-      if (defaultRanking && enginesUsed.length === 1 && errorIntentTokens.length === 0 &&
+      // fork: an engine that covers only part of the web adds no agreement on the web.
+      const webEnginesUsed = enginesUsed.filter((e) => !partialIndexEngines.has(e)).length;
+      if (defaultRanking && (enginesUsed.length === 1 || webEnginesUsed === 1) && errorIntentTokens.length === 0 &&
           judgeableQuery(queries) && await rerankerReady()) {
         processed = await dropRejectedPages(processed, queries[0], { maxResults: input.max_results });
       }
@@ -856,6 +872,8 @@ export class CoreSearchProvider implements SearchProvider {
         });
       });
 
+      markPartialIndex();
+
       searchElapsed = Date.now() - start;
 
       if (readPages && ctx.router && items.length > 0) {
@@ -898,7 +916,8 @@ export class CoreSearchProvider implements SearchProvider {
         contentFetched = true;
       }
 
-      if (selected.some(r => r.engine !== 'bing_browser')) {
+      // fork: a set the web engines had no part in would hide them until the row expires.
+      if (selected.some(r => r.engine !== 'bing_browser') && !onlyPartialIndex(input, items)) {
         try {
           cacheSearchResults(cacheKey, items, enginesUsed);
         } catch (err) {
@@ -930,6 +949,7 @@ export class CoreSearchProvider implements SearchProvider {
       const guided = await readObjectiveTargets(input, items, ctx.router, readOptions(), objectiveReads);
       if (guided.read > 0) {
         items = guided.items;
+        markPartialIndex();
         fetchElapsed += Date.now() - guidedStart;
         contentFetched = true;
       }

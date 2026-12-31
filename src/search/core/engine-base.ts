@@ -27,7 +27,7 @@ const log = createLogger('search');
  * Tier semantics (see also docs in src/search/core/engine-quality.ts):
  *   - 'high'   : authoritative source with structured payload (JSON/API),
  *                stable schema, rich snippets. Example: StackOverflow API,
- *                Wikipedia OpenSearch, MDN docs API.
+ *                Wikipedia search API, MDN docs API.
  *   - 'medium' : scraped HTML or a structured feed where snippets are
  *                useful but can be thin or noisy. Example: Bing, DDG Lite,
  *                Brave web (description short), HN Algolia (points/comments
@@ -135,7 +135,9 @@ export interface EngineOutcome {
   timedOut?: boolean;
   /** True when the engine was still in flight once the pool had enough (see
    * {@link RunEnginesOptions.enough}) and its grace period ended. Not a
-   * failure: its request keeps running, but the search did not wait for it. */
+   * failure: its request keeps running, but the search did not wait for it.
+   * fork: also set, with `paced`, for an engine that covers part of the web and
+   * had no slot free at once: no request was sent. */
   notAwaited?: boolean;
   /** True when the engine's results were dropped by the off-query set check. */
   offQuery?: boolean;
@@ -178,6 +180,9 @@ export interface RunEnginesOptions {
    * deadline. Never asked once `enough` holds or the deadline has passed. An
    * engine it returns again is not started twice. */
   fill?: (settled: readonly EngineOutcome[], poolLeftMs: number | undefined) => EngineEntry[];
+  /** fork: whether the caller asked for this engine, which covers part of the
+   * web, by its name or its site. It then waits for its paced slot. */
+  askedFor?: (engine: string) => boolean;
   /** Called with each reserve or fill engine as it starts, in the order their
    * outcomes follow the first engines' outcomes. */
   onStart?: (entry: EngineEntry) => void;
@@ -234,6 +239,10 @@ export const ARXIV_MIN_INTERVAL_MS = 3_000;
 /** mwmbl's minimum gap: its public API is run by a non-profit, so one search's
  * queries never reach it closer than this. */
 export const MWMBL_MIN_INTERVAL_MS = 2_000;
+
+/** fork: Wikipedia's minimum gap. Its search API answered 429 after ten requests
+ * 1.5 s apart, so this is four times slower. */
+export const WIKIPEDIA_MIN_INTERVAL_MS = 6_000;
 
 /** fork: DuckDuckGo's minimum gap. In production most blocks followed four or
  * more requests within seconds. `WIGOLO_DDG_MIN_INTERVAL_MS` overrides. */
@@ -465,6 +474,8 @@ export function wrapWithRetryAndBreaker(
     name: engine.name,
     ...(engine.onOffQuery ? { onOffQuery: engine.onOffQuery.bind(engine) } : {}),
     async search(query: string, options?: SearchEngineOptions): Promise<RawSearchResult[]> {
+      if (engine.asksNothing?.(query, options)) return [];
+
       // A resting engine is skipped before any request or wait. The rest may
       // have been recorded by another process (an earlier CLI call, the daemon).
       const restMs = restRemainingMs(engine.name);
@@ -481,7 +492,8 @@ export function wrapWithRetryAndBreaker(
         // failure before it stands.
         const now = Date.now();
         const backoffMs = attempt === 1 ? 0 : Math.min(RETRY_BACKOFF_BASE_MS * 3 ** (attempt - 2), MAX_RETRY_BACKOFF_MS);
-        const taken = takePaceSlot(engine.name, minGapMs, deadlineAt, now, now + backoffMs);
+        const slotDeadline = options?.noPaceWait ? now + 1 : deadlineAt;
+        const taken = takePaceSlot(engine.name, minGapMs, slotDeadline, now, now + backoffMs);
         if (!taken) {
           if (attempt === 1) throw new ThrottledError(engine.name, nextSlotWaitMs(engine.name, now));
           break;
@@ -501,7 +513,7 @@ export function wrapWithRetryAndBreaker(
           const shortMs = gapShortMs(engine.name, minGapMs, sendAt);
           if (shortMs <= 0) break;
           // A wait that cannot end before the deadline would only hold a timer.
-          if (deadlineAt !== undefined && sendAt + shortMs >= deadlineAt) {
+          if (options?.noPaceWait || (deadlineAt !== undefined && sendAt + shortMs >= deadlineAt)) {
             late = true;
             break;
           }
@@ -624,8 +636,12 @@ export async function runEnginesParallel(
     // Aborted on a cut, so a request still waiting for its paced slot is not
     // sent after the search stopped waiting for it.
     const stop = enough ? new AbortController() : undefined;
-    const engineOptions = budget === undefined && !stop ? options : {
+    // fork: an engine that covers part of the web waits for no slot, unless it
+    // is all there is or the caller asked for it.
+    const noPaceWait = entry.partialIndex === true && entries.some((e) => !e.partialIndex) && !runOptions?.askedFor?.(name);
+    const engineOptions = budget === undefined && !stop && !noPaceWait ? options : {
       ...options,
+      ...(noPaceWait ? { noPaceWait } : {}),
       ...(budget === undefined
         ? {}
         : { deadlineAt: start + budget - Math.min(ENGINE_PACE_SEND_MARGIN_MS, budget / 2) }),
@@ -658,7 +674,7 @@ export async function runEnginesParallel(
                   skipped: true,
                   cooldownRemainingMs: err.cooldownRemainingMs,
                   ...(err.reason ? { restReason: err.reason } : {}),
-                  ...(err instanceof ThrottledError ? { paced: true } : {}),
+                  ...(err instanceof ThrottledError ? { paced: true, ...(noPaceWait ? { notAwaited: true } : {}) } : {}),
                 }
               : dispatch.transport === 'degraded'
                 ? { transport: 'degraded' as const }

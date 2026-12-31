@@ -142,6 +142,31 @@ describe('findSimilar', () => {
     expect(result.results.length).toBeLessThanOrEqual(3);
   });
 
+  it('falls back to the words of the address when the fetch throws', async () => {
+    seedCache('https://react.dev/reference', 'React Hooks', '# React Hooks\n\nHooks let you use **state** in components.');
+    const failing = { fetch: vi.fn().mockRejectedValue(new Error('connection reset')) } as unknown as SmartRouter;
+    const result = await findSimilar({ url: 'https://docs.example.com/react-hooks', include_web: false }, [mockSearchEngine], failing);
+    expect(result.results.map((r) => r.url)).toEqual(['https://react.dev/reference']);
+  });
+
+  it('falls back to the words of the address when the page was refused', async () => {
+    seedCache('https://react.dev/reference', 'React Hooks', '# React Hooks\n\nHooks let you use **state** in components.');
+    const refused = {
+      fetch: vi.fn().mockResolvedValue({ error: 'http_429', error_reason: 'Too many requests', stage: 'fetch' }),
+    } as unknown as SmartRouter;
+    // What the extractor makes of a result that has no html.
+    extractMock.mockResolvedValueOnce({ title: '', markdown: '', metadata: {}, links: [], images: [], extractor: 'defuddle' });
+
+    const result = await findSimilar({ url: 'https://docs.example.com/react-hooks', include_web: false }, [mockSearchEngine], refused);
+
+    expect(result.error).toBeUndefined();
+    expect(result.results.map((r) => r.url)).toEqual(['https://react.dev/reference']);
+    expect(extractMock).not.toHaveBeenCalled();
+    extractMock.mockReset().mockResolvedValue({
+      title: 'Mock Title', markdown: '# Mock Content\n\nSome extracted content here.', metadata: {}, links: [], images: [], extractor: 'defuddle',
+    });
+  });
+
   it('uses web search fallback when cache is empty', async () => {
     const result = await findSimilar(
       { concept: 'quantum computing algorithms', include_cache: true, include_web: true },
