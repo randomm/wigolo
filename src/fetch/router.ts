@@ -119,8 +119,9 @@ export interface RouterFetchOptions {
    *  will be cancelled when the signal fires. No behavior change — signal is
    *  only plumbed here; enforcement lives in the HTTP client and browser pool. */
   signal?: AbortSignal;
-  /** fork: 429. Wait out a pause that fits the fetch time limit instead of
-   *  failing at once. Search leaves it unset: it has other results to read. */
+  /** fork: 429. True waits out a pause that fits the fetch time limit instead of
+   *  failing at once. Unset (search, which has other results to read) waits only
+   *  for a named Retry-After. False never waits: the crawler does so itself. */
   waitForHost?: boolean;
 }
 
@@ -697,7 +698,7 @@ export class SmartRouter {
     const parkedMs = this.parkHost(url, result);
     const askedMs = parseRetryAfter(result.headers['retry-after'], Date.now())
       ?? (opts.waitForHost ? parkedMs : null);
-    if (askedMs === null) return result;
+    if (askedMs === null || opts.waitForHost === false) return result;
     const waitMs = Math.max(askedMs, 1000);
     const leftMs = (opts.timeoutMs ?? getConfig().fetchTimeoutMs) - (Date.now() - startedAt) - waitMs;
     if (!(leftMs >= MIN_RETRY_BUDGET_MS) || !(await pause(waitMs, opts.signal))) return result;
@@ -762,11 +763,15 @@ export class SmartRouter {
     }
   }
 
-  // fork: wait out a pause that fits the fetch time limit. The margin keeps an
-  // early timer from finding the window still open.
-  private async waitForHost(host: string, options: RouterFetchOptions): Promise<void> {
-    const leftMs = options.waitForHost ? this.backoffLeftMs(host) : 0;
-    if (leftMs > 0 && leftMs <= getConfig().fetchTimeoutMs) await pause(leftMs + 20, options.signal);
+  // fork: wait out a pause that fits the fetch time limit, and return what is left
+  // of that limit for the request (undefined when nothing was waited). The margin
+  // keeps an early timer from finding the window still open.
+  private async waitForHost(host: string, options: RouterFetchOptions): Promise<number | undefined> {
+    const waitMs = options.waitForHost ? this.backoffLeftMs(host) + 20 : 20;
+    const leftMs = getConfig().fetchTimeoutMs - waitMs;
+    if (waitMs <= 20 || leftMs < MIN_RETRY_BUDGET_MS) return undefined;
+    await pause(waitMs, options.signal);
+    return leftMs;
   }
 
   private makeDefaultHttpFetcher(): HttpFetcher {
@@ -1144,14 +1149,14 @@ export class SmartRouter {
       // A 429 backoff window is the origin rate-limiting us — stealth is the
       // retry-past-a-block escape hatch, but it cannot clear a rate limit, so
       // it respects the window too rather than hammering the origin.
-      await this.waitForHost(domain, options); // fork: 429
+      const timeoutMs = await this.waitForHost(domain, options); // fork: 429
       const stealthBackoff = this.backoffWindowResult(url, domain);
       if (stealthBackoff) {
         logger.debug('host in rate-limit backoff window — skipping stealth origin fetch', { url, domain });
         return stealthBackoff;
       }
       logger.debug('routing to stealth (static then escalate)', { url });
-      const staticResult = await this.httpFetcher(url, { headers, signal });
+      const staticResult = await this.httpFetcher(url, { headers, signal, ...(timeoutMs !== undefined ? { timeoutMs } : {}) });
       if (staticResult.rateLimited) return staticResult.rateLimited; // fork: 429
       this.ensureStats(domain);
       // Escalate on thin content (shouldEscalate) OR on a challenge shell. The
@@ -1331,7 +1336,7 @@ export class SmartRouter {
     // origin — a 429 means the origin is rate-limiting us, so re-hammering it
     // (any tier) does not help. Expired/absent windows fall through and fetch
     // normally (no false positives).
-    await this.waitForHost(domain, options); // fork: 429
+    const timeoutMs = await this.waitForHost(domain, options); // fork: 429
     const autoBackoff = this.backoffWindowResult(url, domain);
     if (autoBackoff) {
       logger.debug('host in rate-limit backoff window — skipping origin fetch', { url, domain });
@@ -1367,7 +1372,7 @@ export class SmartRouter {
     const tlsUsable = tlsTierEnabled || isAntiBotDomain;
 
     if (tryTlsFirst) {
-      const tlsTry = await this.tryTlsTier(url, domain, headers, signal);
+      const tlsTry = await this.tryTlsTier(url, domain, headers, signal, timeoutMs);
       if (tlsTry.ok) {
         return this.guardChallengeShell(tlsTry.result);
       }
@@ -1378,7 +1383,7 @@ export class SmartRouter {
     // Try HTTP first
     try {
       if (!this.httpClient) throw new Error('SmartRouter: httpClient not configured');
-      let result = await this.httpClientFetch(url, { headers, conditionalHeaders, signal, waitForHost: options.waitForHost });
+      let result = await this.httpClientFetch(url, { headers, conditionalHeaders, signal, waitForHost: options.waitForHost, ...(timeoutMs !== undefined ? { timeoutMs } : {}) });
 
       // 304 = unchanged: pass through; never escalate to a browser.
       if (result.statusCode === 304) {
@@ -1719,6 +1724,7 @@ export class SmartRouter {
     domain: string,
     headers?: Record<string, string>,
     signal?: AbortSignal,
+    timeoutMs?: number, // fork: 429
   ): Promise<{ ok: true; result: RawFetchResult } | { ok: false; reason: 'unavailable' | 'still_blocked' | 'js_required' | 'error'; error?: unknown }>
   {
     const logger = createLogger('fetch');
@@ -1729,7 +1735,7 @@ export class SmartRouter {
     const tlsHeaders = this.withClearanceHeader(domain, 'tls', headers);
     let r: TlsFetchResult;
     try {
-      r = await this.tlsFetcher(url, { headers: tlsHeaders, signal });
+      r = await this.tlsFetcher(url, { headers: tlsHeaders, signal, ...(timeoutMs !== undefined ? { timeoutMs } : {}) });
     } catch (err) {
       if (isResponseTooLarge(err)) throw err;
       if (err instanceof TlsTierUnavailableError) {

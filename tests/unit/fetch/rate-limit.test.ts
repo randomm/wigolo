@@ -108,6 +108,27 @@ describe('HTTP 429 is a rate limit, not a failure of the host or a bot wall', ()
     expect((await makeRouter().fetch(url)).statusCode).toBe(429); // search has no time to wait
   });
 
+  it.each(['default', 'stealth'] as const)('takes the time waited off the time limit of the request (%s)', async (mode) => {
+    const limits: Array<number | undefined> = [];
+    const router = new SmartRouter({
+      httpClient: { fetch: async (u, o) => {
+        limits.push(o?.timeoutMs);
+        return { url: u, finalUrl: u, html: PAGE, contentType: 'text/html', statusCode: 200, headers: {} };
+      } },
+      browserPool: { fetchWithBrowser: browser } as unknown as BrowserPoolInterface,
+      pdfProbe: async () => false,
+    });
+    recordBackoff('127.0.0.1', Date.now() + 600);
+    await router.fetch(url, { mode, waitForHost: true });
+    expect(limits[0]).toBeGreaterThan(1500);
+    expect(limits[0]).toBeLessThanOrEqual(2400);
+    recordBackoff('127.0.0.1', Date.now() + 2500); // leaves too little of the 3 s
+    const start = Date.now();
+    expect(await router.fetch(url, { mode, waitForHost: true })).toMatchObject({ statusCode: 429 });
+    expect(Date.now() - start).toBeLessThan(500);
+    expect(limits).toHaveLength(1);
+  });
+
   it('asks once more, after a pause, when the site named none', async () => {
     process.env.FETCH_TIMEOUT_MS = '10000';
     resetConfig();
