@@ -1,3 +1,4 @@
+import { asksForPartialIndex } from '../partial-index.js';
 import { filterBingOutcome, filterBingResults, isBingEngine, noteMixedEngines } from '../bing-script.js';
 import type {
   EnginePoolHealth,
@@ -137,6 +138,7 @@ const UNDATED_DEMOTION = 0.3;
 // fork: what a page keeps of its rank score when only an engine that covers part
 // of the web returned it. An encyclopedia finds an article for nearly any query;
 // at half weight an equally well matching page of a web engine stays ahead.
+// A search that asks for that engine or its site ranks its pages as any other.
 const PARTIAL_INDEX_ONLY_WEIGHT = 0.5;
 // Absolute pre-normalisation confidence floor for the degraded-pool
 // normalisation guard (gate d). Max-normalisation divides every score by the
@@ -690,6 +692,14 @@ async function runBatch(input: OrchestratorInput, opts: RunV1SearchOptions): Pro
   // Fuse + score a set of engine outcomes into a sorted result list.
   // `entryList` must be positionally aligned with `outcomeList` so per-engine
   // weight/secondary metadata lines up.
+  const articleUrls = outcomes.filter((o) => o.partialIndex).flatMap((o) => o.results.map((r) => r.url));
+  const askedForPartialIndex = asksForPartialIndex({
+    query: [...(input.callerQueries ?? [input.originalQuery ?? query])],
+    search_engines: input.engineFilter,
+    include_domains: input.includeDomains,
+  }, articleUrls, 'some');
+  // fork: scores before the partial-index penalty, for the normalisation guard below.
+  const unpenalised = new Map<string, number>();
   function scoreOutcomes(
     outcomeList: EngineOutcome[],
     entryList: EngineEntry[],
@@ -773,12 +783,18 @@ async function runBatch(input: OrchestratorInput, opts: RunV1SearchOptions): Pro
       ? new Set(scored.filter((r) => isRareTermMiss(r, rare)).map((r) => r.url))
       : undefined;
     // fork: no authority boost for those pages either: it outweighs every web rank.
-    scored = applyAuthorityBoost(query, scored, { capUrls }).map((r, i) =>
-      webUrls.has(canonKey(r.url)) ? r : { ...r, relevance_score: scored[i].relevance_score * PARTIAL_INDEX_ONLY_WEIGHT });
+    const penalties = new Map<string, number>();
+    scored = applyAuthorityBoost(query, scored, { capUrls }).map((r, i) => {
+      if (askedForPartialIndex || webUrls.has(canonKey(r.url))) return r;
+      const relevance_score = scored[i].relevance_score * PARTIAL_INDEX_ONLY_WEIGHT;
+      penalties.set(r.url, r.relevance_score / relevance_score);
+      return { ...r, relevance_score };
+    });
     scored = applyBrandCollisionGuard(query, scored);
 
     if (breakdowns) breakdowns.clear();
     evidenceScores.clear();
+    unpenalised.clear();
     scored = scored.map((r) => {
       const key = canonKey(r.url);
       const base = r.relevance_score;
@@ -794,6 +810,7 @@ async function runBatch(input: OrchestratorInput, opts: RunV1SearchOptions): Pro
       const undatedMul = demoteUndated && !r.published_date ? UNDATED_DEMOTION : 1.0;
       const rtf = rareTermFactor({ title: r.title, url: r.url, snippet: r.snippet }, rare);
       const final = base * dq * (0.5 + 0.5 * la) * secondaryPenalty * rtf * undatedMul;
+      unpenalised.set(r.url, final * (penalties.get(r.url) ?? 1));
       if (breakdowns) {
         breakdowns.set(r.url, {
           base,
@@ -936,10 +953,14 @@ async function runBatch(input: OrchestratorInput, opts: RunV1SearchOptions): Pro
   // re-dispatch (which recovered genuine recall) must NOT. Surfaced as a
   // dedicated reason so the core-provider floor can gate on it precisely.
   // The fallback may have no direct engines of its own.
-  // fork: an engine that covers only part of the web holds no pool up.
+  // fork: an engine that covers only part of the web holds no pool up, unless
+  // it is what the caller asked for or all there is. One that was not free is
+  // counted in the size, so its pacing does not decide whether a pool collapsed.
+  const poolSize = primaryCounted + poolOutcomes.filter((o) => o.notAwaited && o.paced).length;
+  const tooFew = (healthy: number): boolean => poolSize > 0 && healthy < poolHealthFloor(poolSize);
+  const articlesCount = askedForPartialIndex || (poolOutcomes.length > 0 && poolOutcomes.every((o) => o.partialIndex));
   const webHealthy = poolOutcomes.filter((o) => o.ok && o.results.length > 0 && !o.partialIndex).length;
-  const poolCollapsed = allDirectRefused ||
-    (primaryCounted > 0 && webHealthy < poolHealthFloor(primaryCounted));
+  const poolCollapsed = articlesCount ? tooFew(primaryHealthy) : allDirectRefused || tooFew(webHealthy);
   if (poolCollapsed) {
     const reasons = poolDegraded?.reasons ?? [];
     poolDegraded = {
@@ -994,7 +1015,13 @@ async function runBatch(input: OrchestratorInput, opts: RunV1SearchOptions): Pro
     // A benign starvation-redispatch degrade still normalises — it recovered
     // real recall and its results must not be starved below the score floor. A
     // healthy pool, or a confident-collapsed top, also still normalises.
-    const skipStretch = poolCollapsed && maxFinal < RANK_DEGRADED_CONFIDENCE_FLOOR;
+    // fork: an encyclopedia that answered is no such survivor, and the penalty on
+    // its articles is for the order only: unstretched, all rows but one would
+    // fall below the score floor.
+    const articles = new Set(articleUrls.map(canonKey));
+    const onlyArticles = results.every((r) => articles.has(canonKey(r.url)));
+    const confidence = Math.max(...results.map((r) => unpenalised.get(r.url) ?? r.relevance_score));
+    const skipStretch = !onlyArticles && (allDirectRefused || tooFew(primaryHealthy)) && confidence < RANK_DEGRADED_CONFIDENCE_FLOOR;
     if (maxFinal > 0 && !skipStretch) {
       results = results.map((r) => ({ ...r, relevance_score: r.relevance_score / maxFinal }));
     }

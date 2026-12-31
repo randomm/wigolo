@@ -1,6 +1,6 @@
 import { copyScript, mergeScript } from '../bing-script.js';
 import { demoteOtherLanguages } from '../language-filter.js';
-import { isPartialIndexRow } from '../partial-index.js';
+import { asksForPartialIndex, isPartialIndexRow } from '../partial-index.js';
 import { canonicalResultUrl, scriptByUrl } from '../dedup.js';
 import {
   buildRankMap,
@@ -9,6 +9,7 @@ import {
 } from '../rrf.js';
 import type {
   EngineOutcomeSummary,
+  SearchInput,
   SearchOutput,
   SearchResultItem,
 } from '../../types.js';
@@ -22,6 +23,9 @@ export interface MergeOptions {
    * that only the sidecar found below the rest. */
   queries?: string | readonly string[];
   language?: string;
+  /** fork: the caller's engine and domain filters: articles they ask for keep
+   * their rank. */
+  asked?: Pick<SearchInput, 'search_engines' | 'include_domains'>;
 }
 
 export interface MergeOutcome {
@@ -98,7 +102,9 @@ export function mergeResults(
   );
   const isArticle = (r: SearchResultItem): boolean => articles.has(canonicalResultUrl(r.url).key);
   const pages = ordered.filter((r) => !isArticle(r));
-  if (pages.length > 0 && pages.length < ordered.length) {
+  const askedFor = asksForPartialIndex(
+    { ...options.asked, query: [options.queries ?? []].flat() }, ordered.filter(isArticle).map((r) => r.url), 'some');
+  if (!askedFor && pages.length > 0 && pages.length < ordered.length) {
     const lowest = Math.min(...pages.map((r) => r.relevance_score));
     const below = ordered.filter(isArticle).map((r) => copyScript({ ...r, relevance_score: Math.min(r.relevance_score, lowest) }, r));
     ordered.splice(0, ordered.length, ...pages, ...below);

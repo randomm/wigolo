@@ -24,12 +24,16 @@ function hostOf(url: string): string {
   }
 }
 
+type AskedFor = Pick<SearchInput, 'query' | 'search_engines' | 'include_domains'>;
+
 /** Whether the caller asked for what these engines cover: by engine name, by a
- * domain filter their results satisfy in full, or by naming the site. */
-function asksForPartialIndex(input: SearchInput, hosts: string[]): boolean {
+ * domain filter, or by naming the site. A filter that names other sites too asks
+ * for them as well: `domains` says whether one match is enough or all must. */
+export function asksForPartialIndex(input: AskedFor, urls: string[], domains: 'some' | 'every'): boolean {
   if (normaliseEngineList(input.search_engines)?.length) return true;
+  const hosts = urls.map(hostOf);
   if (input.include_domains?.length) {
-    return input.include_domains.every((domain) => {
+    return input.include_domains[domains]((domain) => {
       const d = domain.trim().toLowerCase().replace(/^\./, '');
       return hosts.some((h) => h === d || h.endsWith(`.${d}`));
     });
@@ -42,5 +46,5 @@ function asksForPartialIndex(input: SearchInput, hosts: string[]): boolean {
 /** Results there are, but only from engines that cover part of the web, and the
  * caller did not ask for those. */
 export function onlyPartialIndex(input: SearchInput, results: SearchResultItem[]): boolean {
-  return results.length > 0 && results.every(isPartialIndexRow) && !asksForPartialIndex(input, results.map((r) => hostOf(r.url)));
+  return results.length > 0 && results.every(isPartialIndexRow) && !asksForPartialIndex(input, results.map((r) => r.url), 'every');
 }

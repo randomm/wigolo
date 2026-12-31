@@ -189,6 +189,7 @@ export class HybridSearchProvider implements SearchProvider {
       scriptSources: callContext.scriptSources,
       queries: input.query,
       language: input.language,
+      asked: input,
     });
 
     const totalTime = Math.max(
@@ -206,17 +207,29 @@ export class HybridSearchProvider implements SearchProvider {
       fallback_signal: signalLabel,
     };
 
-    // fork: core found nothing, so its warning and notice describe a search that
-    // failed. The fallback answered; its own warning is added below.
-    if (coreResult.data.results.length === 0 && merged.results.length > 0) {
+    // fork: core found nothing, or only articles that now rank below the
+    // fallback's pages. Its warning and notice describe a search that failed or
+    // the answer that is replaced here; the fallback's own warning is added below.
+    const fallback = searxngResult.data;
+    if (fallback.results.length > 0 && (coreResult.data.results.length === 0 || fired.includes('partial_index_only'))) {
       delete data.warning;
       delete data.notice;
       noteIncludeContentDeprecated(input, data);
-      const fallback = searxngResult.data;
-      if (fallback.answer) {
-        data.answer = fallback.answer;
-        data.citations = fallback.citations;
+      for (const field of [
+        'answer', 'citations', 'citations_xml', 'evidence',
+        'synthesis_status', 'synthesis_provider', 'synthesis_model', 'synthesis_advice',
+      ] as const) delete data[field];
+      const { answer, citations, citations_xml, evidence } = fallback;
+      Object.assign(data, { ...(answer && { answer }), ...(evidence && { evidence }), ...(citations_xml && { citations_xml }) });
+      if (citations?.length) data.citations = citations;
+      else if (coreResult.data.citations?.length) {
+        data.citations = data.results.map(({ url, title, snippet }, i) => ({ index: i + 1, url, title, snippet }));
       }
+      if (input.citation_format === 'anthropic_tags' && data.citations && !data.citations_xml) {
+        data.citations_xml = renderCitationsXml(data.citations);
+      }
+      // So that an answer citing a page the last filter drops is written again.
+      if (answer) callContext.scriptFilterStats?.sourceUrls?.push(...(data.citations ?? []).map((c) => c.url));
     }
 
     // Each backend read its own objective top N; the merge can rank a page
