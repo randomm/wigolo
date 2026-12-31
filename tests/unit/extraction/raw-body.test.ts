@@ -191,4 +191,11 @@ describe('hostile text bodies', () => {
     expect(out.links[0]).toBe('https://example.com/a');
     expect(out.markdown).toBe(text);
   });
+
+  it('caps the links it resolves against a long address', () => {
+    const text = Array.from({ length: 200_000 }, (_, i) => `[](${i})`).join('');
+    const out = rawExtraction({ text, lang: null }, `https://example.com/${'p'.repeat(8000)}/a.md`);
+    expect(out.links).toHaveLength(5000);
+    expect(out.markdown).toBe(text);
+  });
 });

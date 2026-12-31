@@ -3,7 +3,7 @@
 // their line breaks, escaped their punctuation and decoded `&copy` inside URLs.
 
 import type { CachedContent, ExtractionResult } from '../types.js';
-import { extractLinksAndImages, longestBacktickRun, resolveRelativeUrls } from './markdown.js';
+import { extractLinksAndImages, longestBacktickRun } from './markdown.js';
 
 export interface RawBody {
   /** The body as served, or the text a browser wrapped in its plain-text viewer. */
@@ -155,6 +155,20 @@ function fenced(text: string, lang: string): string {
   return `${fence}${lang}\n${text}${text.endsWith('\n') ? '' : '\n'}${fence}`;
 }
 
+// Resolving makes each short link as long as the page address, so the number is capped.
+const MAX_LINKS = 5_000;
+
+function absolute(links: string[], base: string): string[] {
+  return [...new Set(links.slice(0, MAX_LINKS).map((link) => {
+    if (/^(?:https?:|mailto:|tel:|javascript:|data:)/i.test(link)) return link;
+    try {
+      return new URL(link, base).href;
+    } catch {
+      return link;
+    }
+  }))];
+}
+
 export function rawExtraction(raw: RawBody, url: string): ExtractionResult {
   const name = lastSegment(url);
   // The first top-level heading, unless a code block comes before it.
@@ -162,15 +176,13 @@ export function rawExtraction(raw: RawBody, url: string): ExtractionResult {
     ? /^#[ \t]+(.+)$/m.exec(raw.text.split('```', 1)[0])?.[1].trim()
     : undefined;
   // Links are listed as absolute addresses; the text itself keeps what the file says.
-  const assets = raw.lang === null
-    ? extractLinksAndImages(resolveRelativeUrls(raw.text, url))
-    : { links: [], images: [] };
+  const assets = raw.lang === null ? extractLinksAndImages(raw.text) : { links: [], images: [] };
   return {
     title: heading || (name.includes('.') ? name : ''),
     markdown: raw.lang === null ? raw.text : fenced(raw.text, raw.lang),
     metadata: {},
-    links: assets.links,
-    images: assets.images,
+    links: absolute(assets.links, url),
+    images: absolute(assets.images, url),
     extractor: 'raw',
   };
 }
