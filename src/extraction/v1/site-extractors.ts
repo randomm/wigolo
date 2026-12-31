@@ -27,6 +27,13 @@ export function getSiteExtractors(): readonly Extractor[] {
   return siteExtractors;
 }
 
+// fork: the built-in extractors read HTML only. A plugin may claim any body.
+const BUILT_IN = new Set<Extractor>([...siteExtractors, youtubeExtractor, amazonExtractor]);
+
+export function getPluginExtractors(): Extractor[] {
+  return siteExtractors.filter((e) => !BUILT_IN.has(e));
+}
+
 export function _resetSiteExtractorsForTest(): void {
   siteExtractors.length = 0;
   siteExtractors.push(

@@ -343,7 +343,7 @@ export interface ExtractionResult {
   site_data_blocked?: string;
 }
 
-export type ExtractorType = 'defuddle' | 'readability' | 'turndown' | 'site-specific';
+export type ExtractorType = 'defuddle' | 'readability' | 'turndown' | 'site-specific' | 'raw'; // fork: 'raw' = body returned as served
 
 export type BrowserType = 'chromium' | 'firefox' | 'webkit';
 

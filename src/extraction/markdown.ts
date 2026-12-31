@@ -1,7 +1,7 @@
 import TurndownService from 'turndown';
 import { detectCodeLanguage } from './lang-hints.js';
 
-function longestBacktickRun(s: string): number {
+export function longestBacktickRun(s: string): number {
   let max = 0;
   let cur = 0;
   for (let i = 0; i < s.length; i++) {

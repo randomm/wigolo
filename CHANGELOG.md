@@ -26,6 +26,7 @@
 - **fork** Searches still running when `research` reaches its time limit are cancelled, and the last-resort browser search no longer runs past the search deadline.
 
 ### Fixed
+- **fork** JSON, source code, Markdown, YAML, XML, CSV and plain text come back as the server sent them. They went through the HTML extractor, which put a Python file on one line, escaped JSON keys and turned `&copy=2` in a link into a copyright sign. JSON, code and data are in a code fence; Markdown and prose are not. Damaged copies in the cache are dropped once, at the first start.
 - **fork** A page that spells a model control token such as `<|im_start|>` no longer fails to load. Model cards often do.
 - **fork** When every engine behind the aggregator is blocked, the search is reported as failed, with the reasons, instead of as empty.
 - **fork** With `WIGOLO_EGRESS_PROXY_ENFORCES_SSRF=1`, search engines keep their browser session behind the proxy. They used to drop to a plain request there, which DuckDuckGo often answers with a challenge, resting the engine for ten minutes.
