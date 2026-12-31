@@ -14,6 +14,7 @@ describe('integration: HTML error pages', () => {
   let server: Server;
   let base: string;
   let hits: number;
+  let cjk = '';
   const env = process.env;
 
   beforeEach(async () => {
@@ -25,8 +26,10 @@ describe('integration: HTML error pages', () => {
       hits++;
       const [, status, kind] = (req.url ?? '').split('/');
       const json = kind === 'json';
-      res.writeHead(Number(status), { 'content-type': json ? 'application/problem+json' : 'text/html' });
-      res.end(json ? '{"title":"gone_x"}' : kind === 'long' ? LONG : page(`<center><h1>${status} Sorry</h1></center>`));
+      res.writeHead(Number(status), { 'content-type': json ? 'application/problem+json' : 'text/html; charset=utf-8' });
+      res.end(json ? '{"title":"gone_x"}' : kind === 'long' ? LONG
+        : kind === 'link' ? page('<main><h1>Not found</h1><p>Moved to <a href="https://new.example/guide">the new guide</a>.</p></main>')
+        : kind?.startsWith('cjk') ? page(`<main><h1>404</h1><p>${cjk}</p></main>`) : page(`<center><h1>${status} Sorry</h1></center>`));
     });
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
     base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
@@ -74,6 +77,28 @@ describe('integration: HTML error pages', () => {
   it('a short page with a 2xx status is still a page', async () => {
     const browserless = await handleFetch({ url: `${base}/200`, render_js: 'never' }, router());
     expect(browserless).toMatchObject({ ok: true, data: { http_status: 200 } });
+  });
+
+  it('a Chinese, Japanese or Korean error page of a few sentences stays a page', async () => {
+    const texts = [
+      '您访问的页面已经搬到新的地址。请使用上方的搜索框查找文档，或者返回首页查看最新的目录。如果问题仍然存在，请联系管理员并附上当前网址。',
+      'このページは移動しました。新しい資料は図書館の一覧にあります。検索欄に題名を入れるか、表紙に戻って目次をご覧ください。',
+      '이 문서는 새 주소로 옮겨졌습니다. 위의 검색창에서 제목을 찾거나 첫 화면으로 돌아가 전체 목록을 확인해 주시기 바랍니다. 문제가 계속되면 알려 주세요.',
+    ];
+    for (const [i, text] of texts.entries()) {
+      cjk = text;
+      expect(await handleFetch({ url: `${base}/404/cjk${i}` }, router())).toMatchObject({ ok: true, data: { http_status: 404 } });
+    }
+    cjk = '页面不存在';
+    expect(await handleFetch({ url: `${base}/404/cjk9` }, router())).toMatchObject({ ok: false, error: 'http_404' });
+  });
+
+  it('a useful link on a near-empty error page is in the reason', async () => {
+    const r = await handleFetch({ url: `${base}/404/link` }, router());
+    expect(r).toMatchObject({ ok: false, error: 'http_404' });
+    expect(!r.ok && r.error_reason).toContain('Moved to');
+    expect(!r.ok && r.error_reason).toContain('https://new.example/guide');
+    expect(!r.ok && r.error_reason.length).toBeLessThan(500);
   });
 
   it('a JSON error reply with any +json type is an error too', async () => {

@@ -166,6 +166,10 @@ function linkDetailsFor(links: string[], markdown: string): LinkDetail[] {
 
 // fork: an error page with less text than this says nothing beyond its status.
 const NEAR_EMPTY_ERROR_CHARS = 200;
+const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu;
+
+// fork: raw bodies.
+const MANGLED_ROW_WARNING = 'This is an old cached copy of a text file. Its line breaks and punctuation may be damaged. Fetch it without mode:cache for the exact text.';
 
 function httpErrorHint(status: number): string {
   if (status === 404 || status === 410) return 'Check the address: the page, file or branch may have moved or never existed. Or search for the page';
@@ -176,8 +180,8 @@ function httpErrorHint(status: number): string {
   return 'The site did not accept this request. Check the address or use another source';
 }
 
-function httpError(status: number, text: string): { ok: false } & StageError {
-  const snippet = text.slice(0, 200).trim();
+function httpError(status: number, text: string, maxChars = 200): { ok: false } & StageError {
+  const snippet = text.slice(0, maxChars).trim();
   return {
     ok: false,
     error: `http_${status}`,
@@ -196,7 +200,11 @@ function emptyErrorPage(status: number | null | undefined, markdown: string): ({
     .replace(/\]\([^)]*\)/g, ']') // link addresses are not text
     .replace(/[\s#*_>|[\]!-]+/g, ' ')
     .trim();
-  return text.length < NEAR_EMPTY_ERROR_CHARS ? httpError(status, text) : undefined;
+  // One Chinese, Japanese or Korean character says about as much as four Latin ones.
+  const weight = text.length + 3 * (text.match(CJK)?.length ?? 0);
+  if (weight >= NEAR_EMPTY_ERROR_CHARS) return undefined;
+  // The reason keeps the page's links: "moved to <address>" is worth having.
+  return httpError(status, markdown.replace(/!\[[^\]]*\]\([^)]*\)/g, '').replace(/\s+/g, ' ').trim(), 400);
 }
 
 async function attachEvidence(
