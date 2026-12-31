@@ -26,6 +26,7 @@
 - **fork** Searches still running when `research` reaches its time limit are cancelled, and the last-resort browser search no longer runs past the search deadline.
 
 ### Fixed
+- **fork** A query that names the current year or says "latest" or "new" no longer sends a hidden one-week filter to the aggregator. The aggregator leaves out every engine without a time filter, so these searches often came back empty. Only a `time_range`, `from_date` or `to_date` you set is sent.
 - **fork** A page that spells a model control token such as `<|im_start|>` no longer fails to load. Model cards often do.
 - **fork** When every engine behind the aggregator is blocked, the search is reported as failed, with the reasons, instead of as empty.
 - **fork** With `WIGOLO_EGRESS_PROXY_ENFORCES_SSRF=1`, search engines keep their browser session behind the proxy. They used to drop to a plain request there, which DuckDuckGo often answers with a challenge, resting the engine for ten minutes.

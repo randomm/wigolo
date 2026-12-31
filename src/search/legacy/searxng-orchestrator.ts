@@ -224,13 +224,14 @@ async function runLegacyBatch(input: SearchInput, ctx: SearchContext, errors: st
   const objectiveReads: ObjectiveReadMemo = ctx.objectiveReads ?? new Map();
 
   // when the query has temporal intent ("latest", "recent", "this week", current year),
-  // bypass cache and constrain engines to recent results. Existing recency-boost in rerank
-  // already biases newer published_date once results land; this gates the upstream retrieval.
+  // bypass cache. Existing recency-boost in rerank already biases newer published_date once
+  // results land.
+  // fork: upstream also set time_range='week' here. SearXNG leaves out every engine without a
+  // time filter when a request carries one, so only a range the caller set is sent.
   {
     const queryStr = Array.isArray(input.query) ? input.query.join(' ') : input.query;
     if (typeof queryStr === 'string' && hasRecencyIntent(queryStr)) {
       if (input.force_refresh !== false) input.force_refresh = true;
-      if (!input.time_range) input.time_range = 'week';
     }
   }
 
