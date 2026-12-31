@@ -180,6 +180,9 @@ export interface RunEnginesOptions {
    * deadline. Never asked once `enough` holds or the deadline has passed. An
    * engine it returns again is not started twice. */
   fill?: (settled: readonly EngineOutcome[], poolLeftMs: number | undefined) => EngineEntry[];
+  /** fork: whether the caller asked for this engine, which covers part of the
+   * web, by its name or its site. It then waits for its paced slot. */
+  askedFor?: (engine: string) => boolean;
   /** Called with each reserve or fill engine as it starts, in the order their
    * outcomes follow the first engines' outcomes. */
   onStart?: (entry: EngineEntry) => void;
@@ -633,8 +636,9 @@ export async function runEnginesParallel(
     // Aborted on a cut, so a request still waiting for its paced slot is not
     // sent after the search stopped waiting for it.
     const stop = enough ? new AbortController() : undefined;
-    // fork: an engine that covers part of the web waits for no slot, unless it is all there is.
-    const noPaceWait = entry.partialIndex === true && entries.some((e) => !e.partialIndex);
+    // fork: an engine that covers part of the web waits for no slot, unless it
+    // is all there is or the caller asked for it.
+    const noPaceWait = entry.partialIndex === true && entries.some((e) => !e.partialIndex) && !runOptions?.askedFor?.(name);
     const engineOptions = budget === undefined && !stop && !noPaceWait ? options : {
       ...options,
       ...(noPaceWait ? { noPaceWait } : {}),

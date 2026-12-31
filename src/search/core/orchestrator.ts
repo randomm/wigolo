@@ -1,4 +1,4 @@
-import { asksForPartialIndex } from '../partial-index.js';
+import { asksForPartialIndex, namesPartialIndex } from '../partial-index.js';
 import { filterBingOutcome, filterBingResults, isBingEngine, noteMixedEngines } from '../bing-script.js';
 import type {
   EnginePoolHealth,
@@ -636,6 +636,11 @@ async function runBatch(input: OrchestratorInput, opts: RunV1SearchOptions): Pro
   // deadline earlier in this call, gets the tighter budget. It stops
   // waiting once two independent engines agree (plus a short grace).
   const dispatchedEntries: EngineEntry[] = [...entries];
+  const callerInput = {
+    query: [...(input.callerQueries ?? [input.originalQuery ?? query])],
+    search_engines: input.engineFilter,
+    include_domains: input.includeDomains,
+  };
   const answered = await runEnginesParallel(entries, primaryDispatchQuery, options, {
     softDeadlineMs: Math.min(ENGINE_POOL_SOFT_DEADLINE_MS, timeLeft()),
     chronicSoftDeadlineMs: ENGINE_POOL_CHRONIC_SOFT_DEADLINE_MS,
@@ -649,6 +654,7 @@ async function runBatch(input: OrchestratorInput, opts: RunV1SearchOptions): Pro
     reserves: reserveEntries,
     hedgeMs: RESERVE_HEDGE_MS,
     fill,
+    askedFor: (engine) => namesPartialIndex(callerInput, engine),
     onStart: (e) => dispatchedEntries.push(e),
   });
   const outcomes = answered.map(checkAnswer);
@@ -693,11 +699,7 @@ async function runBatch(input: OrchestratorInput, opts: RunV1SearchOptions): Pro
   // `entryList` must be positionally aligned with `outcomeList` so per-engine
   // weight/secondary metadata lines up.
   const articleUrls = outcomes.filter((o) => o.partialIndex).flatMap((o) => o.results.map((r) => r.url));
-  const askedForPartialIndex = asksForPartialIndex({
-    query: [...(input.callerQueries ?? [input.originalQuery ?? query])],
-    search_engines: input.engineFilter,
-    include_domains: input.includeDomains,
-  }, articleUrls, 'some');
+  const askedForPartialIndex = asksForPartialIndex(callerInput, articleUrls, 'some');
   // fork: scores before the partial-index penalty, for the normalisation guard below.
   const unpenalised = new Map<string, number>();
   function scoreOutcomes(

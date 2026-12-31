@@ -173,6 +173,32 @@ describe('the answer and its sources', () => {
     expect(data.citations_xml?.match(/<source /g)).toHaveLength(data.citations!.length);
   });
 
+  // Why: the merge cuts the list, and an answer that cites a page the caller
+  // never sees cannot be checked.
+  it('name no page that the merge cut: both sites asked for', async () => {
+    sidecar.mockResolvedValue(web.map((r, i) => ({ ...r, url: `https://b.example/p${i}` })));
+    const include_domains = ['wikipedia.org', 'b.example'];
+    const data = await search({ format: 'answer', citation_format: 'anthropic_tags', include_domains });
+    expect(new Set(hosts(data)).size).toBe(2);
+    expect(data.citations?.map((c) => c.url)).toEqual(data.results.map((r) => r.url));
+    for (const { url } of data.results) {
+      expect(data.answer).toContain(url);
+      expect(data.citations_xml).toContain(url);
+    }
+    const plain = await search({ citation_format: 'json', include_domains, force_refresh: true });
+    expect(plain.citations?.map((c) => c.url)).toEqual(plain.results.map((r) => r.url));
+  });
+
+  it('name no page that the merge cut: one in another language', async () => {
+    const cs = { title: 'Tepelné čerpadlo v zimě', url: 'https://cs.example/', engine: 'searxng', relevance_score: 1,
+      snippet: 'Účinnost čerpadla při nízkých teplotách, přehled měření a zkušeností uživatelů' };
+    sidecar.mockResolvedValue([cs, ...web.slice(0, 4)]);
+    const data = await search({ query: 'how does heat pump efficiency change in winter', format: 'answer' });
+    const shown = new Set(data.results.map((r) => r.url));
+    expect(data.citations?.length).toBeGreaterThan(0);
+    expect(data.citations?.filter((c) => !shown.has(c.url))).toEqual([]);
+  });
+
   it('stay with the articles when the sidecar fails', async () => {
     sidecar.mockRejectedValue(new Error('SearXNG returned 500'));
     expect(new Set(cited(await search({ format: 'answer' })))).toEqual(new Set(['en.wikipedia.org']));
@@ -226,6 +252,26 @@ describe('spacing of an engine that covers part of the web', () => {
     await search();
     expect((await search({ query: 'heat pump efficiency in summer' })).results.length).toBeGreaterThan(0);
     expect(send).toHaveBeenCalledTimes(2);
+  });
+
+  it.each<[string, Partial<SearchInput>]>([
+    ['the domain filter', { include_domains: ['en.wikipedia.org'] }],
+    ['the query', { query: 'heat pump according to wikipedia' }],
+    ['the engine list', { search_engines: ['wikipedia', 'duckduckgo'] }],
+  ])('is waited for, and reported as pacing, when %s names it', async (_label, input) => {
+    const { send, entry } = paced();
+    verticalState.general = [{ engine: failing('duckduckgo') }, entry];
+    const core = new CoreSearchProvider();
+    await search({ ...input, force_refresh: true }, core);
+    expect((await search({ ...input, force_refresh: true }, core)).results.length).toBeGreaterThan(0);
+    expect(send).toHaveBeenCalledTimes(2);
+    // The third slot is too far off for a pool that waits 3.5 s.
+    const far = wrapWithRetryAndBreaker({ name: 'wikipedia', search: async () => wiki }, { minIntervalMs: 20_000 });
+    verticalState.general = [{ engine: failing('duckduckgo') }, { engine: far, partialIndex: true }];
+    _resetBreakersForTest();
+    await search({ ...input, force_refresh: true }, core);
+    const data = await search({ ...input, force_refresh: true }, core);
+    expect(data.engine_telemetry?.find((t) => t.name === 'wikipedia')).toMatchObject({ outcome: 'skipped', reason: 'paced' });
   });
 
   it('is not used up by a search that sends it no request', async () => {
