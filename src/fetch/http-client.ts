@@ -50,7 +50,9 @@ function bufferLooksLikePdf(buf: Buffer): boolean {
   return buf.length >= PDF_MAGIC.length && buf.subarray(0, PDF_MAGIC.length).toString('latin1') === PDF_MAGIC;
 }
 
-const RETRYABLE_STATUSES = new Set([429, 502, 503]);
+// fork: a 429 is returned with its headers, not retried: the router reads
+// Retry-After and decides whether to wait.
+const RETRYABLE_STATUSES = new Set([502, 503]);
 const RETRYABLE_ERROR_CODES = new Set(['ECONNRESET', 'ETIMEDOUT', 'ECONNREFUSED']);
 const REDIRECT_STATUSES = new Set([301, 302, 307, 308]);
 

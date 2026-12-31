@@ -10,7 +10,6 @@ import {
   isAntiBotStatus,
   isChallengeShell,
   isChallengeResponse,
-  isRateLimit,
   looksJsRequired,
   describeAntiBot,
   TlsTierUnavailableError,
@@ -28,6 +27,7 @@ import {
 import {
   parseRetryAfter,
   clampBackoffMs,
+  rateLimitError,
   DEFAULT_BACKOFF_MS,
 } from './politeness.js';
 import { resolveStealthUA } from './stealth.js';
@@ -46,7 +46,7 @@ import { classifyChallenge } from './challenge-classify.js';
 import { BrowserAcquirer, BROWSER_INSTALLING_NOTE, BROWSER_UNAVAILABLE_ERROR } from './browser-acquire.js';
 import { BrowserLaunchError, BROWSER_ENGINE_UNAVAILABLE, PLAYWRIGHT_NOT_INSTALLED } from './machine-failure.js';
 import { anySignal } from '../util/abort.js';
-import { throwIfShuttingDown } from '../util/shutdown.js';
+import { shutdownSignal, throwIfShuttingDown } from '../util/shutdown.js';
 import { guardFetchUrl, guardResolvedHost } from '../watch/ssrf.js';
 import { egressDelegationRequested, egressFetchInit, egressMode, isEgressPolicyError, proxyRefusal } from './egress-proxy.js'; // fork: egress-proxy-ssrf
 import {
@@ -174,7 +174,7 @@ export interface BrowserPoolInterface {
 export type HttpFetcher = (
   url: string,
   options?: { headers?: Record<string, string>; timeoutMs?: number; signal?: AbortSignal },
-) => Promise<{ url: string; html: string; text: string }>;
+) => Promise<{ url: string; html: string; text: string; rateLimited?: RawFetchResult }>;
 
 export type PlaywrightFetcher = (
   url: string,
@@ -402,6 +402,24 @@ export async function defaultPdfProbe(url: string, signal?: AbortSignal): Promis
   } finally {
     combined.cleanup();
   }
+}
+
+// fork: a 429 is a rate limit unless a bot-protection vendor marked it as its own.
+function isPlainRateLimit(r: { statusCode: number; html: string; headers: Record<string, string> }): boolean {
+  return r.statusCode === 429 && !isChallengeResponse(r.statusCode, r.html, r.headers);
+}
+
+// fork: the least time worth starting a second request with after a 429.
+const MIN_RETRY_BUDGET_MS = 1000;
+
+/** Resolves true after `ms`, or false as soon as the caller or a shutdown cancels. */
+function pause(ms: number, signal?: AbortSignal): Promise<boolean> {
+  const scope = anySignal(signal ? [signal, shutdownSignal()] : [shutdownSignal()]);
+  return new Promise<boolean>((resolve) => {
+    if (scope.signal.aborted) return resolve(false);
+    const timer = setTimeout(() => resolve(true), ms);
+    scope.signal.addEventListener('abort', () => { clearTimeout(timer); resolve(false); }, { once: true });
+  }).finally(() => scope.cleanup());
 }
 
 /** A fetch outcome is a StageError (not content) when it carries a string `error`. */
@@ -650,7 +668,46 @@ export class SmartRouter {
     let host: string | null = null;
     try { host = new URL(url).hostname; } catch { host = null; }
     const headers = host ? this.withClearanceHeader(host, 'http', opts.headers) : opts.headers;
-    return this.httpClient.fetch(url, { ...opts, headers });
+    // fork: 429. Park the host, and ask once more only when the pause the site
+    // named fits what is left of this request's time.
+    const startedAt = Date.now();
+    const result = await this.httpClient.fetch(url, { ...opts, headers });
+    if (!isPlainRateLimit(result)) return result;
+    this.parkHost(result);
+    const askedMs = parseRetryAfter(result.headers['retry-after'], Date.now());
+    if (askedMs === null) return result;
+    const waitMs = Math.max(askedMs, 1000);
+    const leftMs = (opts.timeoutMs ?? getConfig().fetchTimeoutMs) - (Date.now() - startedAt) - waitMs;
+    if (!(leftMs >= MIN_RETRY_BUDGET_MS) || !(await pause(waitMs, opts.signal))) return result;
+    try {
+      const second = await this.httpClient.fetch(url, { ...opts, headers, timeoutMs: leftMs });
+      if (isPlainRateLimit(second)) this.parkHost(second);
+      return second;
+    } catch {
+      return result;
+    }
+  }
+
+  // fork: honour Retry-After for later fetches too. The host that answered is
+  // parked, which after a redirect is not the one that was asked.
+  private parkHost(result: { finalUrl: string; headers: Record<string, string> }): void {
+    const backoffMs = clampBackoffMs(
+      parseRetryAfter(result.headers['retry-after'], Date.now()) ?? DEFAULT_BACKOFF_MS,
+    );
+    try {
+      const host = new URL(result.finalUrl).hostname;
+      this.clearanceStore.recordBackoff(host, Date.now() + backoffMs);
+      createLogger('fetch').debug('rate-limited, backing off', { host, backoffSeconds: Math.round(backoffMs / 1000) });
+    } catch {
+      // Best-effort: a persistence miss must not hide the 429.
+    }
+  }
+
+  // fork: a rate limit leaves the router as a 429 result that is also a stage
+  // error, so no caller takes its body for a page.
+  private labelRateLimit(raw: RawFetchResult): RawFetchResult {
+    if (!isPlainRateLimit(raw)) return raw;
+    return { ...raw, html: '', ...rateLimitError(new URL(raw.finalUrl).hostname, raw.headers) };
   }
 
   private makeDefaultHttpFetcher(): HttpFetcher {
@@ -659,7 +716,12 @@ export class SmartRouter {
         throw new Error('SmartRouter: httpClient not configured');
       }
       const r = await this.httpClientFetch(url, opts ?? {});
-      return { url: r.url, html: r.html, text: '' };
+      return {
+        url: r.url,
+        html: r.html,
+        text: '',
+        ...(isPlainRateLimit(r) ? { rateLimited: this.toRawFetchResult(r) } : {}), // fork: 429
+      };
     };
   }
 
@@ -785,6 +847,10 @@ export class SmartRouter {
       // the stale cf-mitigated header, so the guard only fires on a genuine
       // still-challenge; normal content passes through unchanged.
       const guarded = this.guardChallengeShell(await this.browserPool.fetchWithBrowser(url, browserOptions));
+      if (!isStageError(guarded) && isPlainRateLimit(guarded)) { // fork: 429
+        this.parkHost(guarded);
+        return this.labelRateLimit(guarded);
+      }
       // A guarded still-challenge (StageError) is a managed-challenge block just
       // like a thrown ChallengeBlockedError — give it the same direct-retry.
       if (isStageError(guarded) && guarded.error === 'blocked_by_challenge') {
@@ -1022,6 +1088,7 @@ export class SmartRouter {
       }
       logger.debug('routing to stealth (static then escalate)', { url });
       const staticResult = await this.httpFetcher(url, { headers, signal });
+      if (staticResult.rateLimited) return staticResult.rateLimited; // fork: 429
       this.ensureStats(domain);
       // Escalate on thin content (shouldEscalate) OR on a challenge shell. The
       // /enable javascript/i shell already trips shouldEscalate, but a
@@ -1296,24 +1363,8 @@ export class SmartRouter {
       // not an anti-bot wall. Playwright cannot bypass a rate limit, so
       // escalation just pays the browser cold-start cost. Surface the 429
       // directly so callers (tools/fetch.ts) can map it to a stage error.
-      if (isRateLimit(result.statusCode, result.html)) {
-        // Park the host in a bounded backoff window so subsequent fetches don't
-        // re-hammer it. Honor Retry-After when present; otherwise a default
-        // window. A hostile/absurd Retry-After is clamped so a domain is never
-        // parked for hours.
-        const retryMs = clampBackoffMs(
-          parseRetryAfter(result.headers['retry-after'], Date.now()) ?? DEFAULT_BACKOFF_MS,
-        );
-        try {
-          this.clearanceStore.recordBackoff(domain, Date.now() + retryMs);
-        } catch {
-          // Best-effort — never block the pass-through on a persistence miss.
-        }
-        logger.debug('rate-limited, backing off', {
-          url,
-          domain,
-          backoffSeconds: Math.round(retryMs / 1000),
-        });
+      // fork: httpClientFetch already parked the host for every HTTP path.
+      if (isPlainRateLimit(result)) {
         return this.toRawFetchResult(result);
       }
 
@@ -1532,7 +1583,7 @@ export class SmartRouter {
   private toRawFetchResult(
     result: Awaited<ReturnType<HttpClient['fetch']>>,
   ): RawFetchResult {
-    return {
+    return this.labelRateLimit({ // fork: 429
       url: result.url,
       finalUrl: result.finalUrl,
       html: result.html,
@@ -1541,7 +1592,7 @@ export class SmartRouter {
       method: 'http',
       headers: result.headers,
       rawBuffer: result.rawBuffer,
-    };
+    });
   }
 
   /**
@@ -1561,7 +1612,7 @@ export class SmartRouter {
       backoffUntil = null;
     }
     if (backoffUntil == null || Date.now() >= backoffUntil) return null;
-    return {
+    return this.labelRateLimit({ // fork: 429
       url,
       finalUrl: url,
       html: `host is in a rate-limit backoff window; retry after ${new Date(backoffUntil).toISOString()}`,
@@ -1569,7 +1620,7 @@ export class SmartRouter {
       statusCode: 429,
       method: 'http',
       headers: { 'retry-after': String(Math.ceil((backoffUntil - Date.now()) / 1000)) },
-    };
+    });
   }
 
   // --- TLS-impersonation tier helpers ---
@@ -1639,6 +1690,12 @@ export class SmartRouter {
           rawBuffer: r.rawBuffer,
         },
       };
+    }
+
+    // fork: a 429 here is not a healthy visit either: park the host, report it.
+    if (isPlainRateLimit(r)) {
+      this.parkHost(r);
+      return { ok: true, result: this.labelRateLimit({ ...r, method: 'tls-impersonation' }) };
     }
 
     if (isAntiBotSignal(r.statusCode, r.html)) {

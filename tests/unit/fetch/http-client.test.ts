@@ -177,17 +177,13 @@ describe('httpFetch', () => {
       expect(requestCount).toBe(2);
     }, 10000);
 
-    it('retries on 429', async () => {
+    // fork: the router decides whether to wait; an immediate retry makes a rate limit worse.
+    it('returns a 429 with its headers instead of retrying it', async () => {
       let requestCount = 0;
       server = await startServer((_req, res) => {
         requestCount++;
-        if (requestCount < 2) {
-          res.writeHead(429, { 'retry-after': '0' });
-          res.end('Too Many Requests');
-        } else {
-          res.writeHead(200, { 'content-type': 'text/html' });
-          res.end('<html>OK</html>');
-        }
+        res.writeHead(429, { 'retry-after': '7' });
+        res.end('Too Many Requests');
       });
 
       process.env.FETCH_MAX_RETRIES = '2';
@@ -197,8 +193,9 @@ describe('httpFetch', () => {
       const url = `http://127.0.0.1:${getPort(server)}/`;
       const result = await httpFetch(url);
 
-      expect(result.statusCode).toBe(200);
-      expect(requestCount).toBe(2);
+      expect(result.statusCode).toBe(429);
+      expect(result.headers['retry-after']).toBe('7');
+      expect(requestCount).toBe(1);
     }, 10000);
 
     it('does not retry on 404', async () => {

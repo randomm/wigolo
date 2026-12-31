@@ -78,7 +78,7 @@ describe('the wall-shape rule keeps a real anti-bot status distinguishable', () 
 
   it('fires only when the two coincide', () => {
     expect(isChallengeShell(403, SCAFFOLD)).toBe(true);
-    expect(isChallengeShell(429, SCAFFOLD)).toBe(true);
+    expect(isChallengeShell(429, SCAFFOLD)).toBe(false); // fork: a rate limit without a vendor marker
     expect(isChallengeShell(503, SCAFFOLD)).toBe(true);
   });
 

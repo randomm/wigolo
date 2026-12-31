@@ -5,6 +5,8 @@
  * re-hammering a host that is actively refusing us.
  */
 
+import type { StageError } from '../types.js';
+
 /** Backoff applied to a 429 that carries no parseable Retry-After header. */
 export const DEFAULT_BACKOFF_MS = 60_000;
 
@@ -41,6 +43,23 @@ export function parseRetryAfter(headerValue: string | undefined, nowMs: number):
   const parsed = Date.parse(trimmed);
   if (Number.isNaN(parsed)) return null;
   return Math.max(0, parsed - nowMs);
+}
+
+/**
+ * fork: the stage error for a 429. It names the wait the site asked for, uncut
+ * by MAX_BACKOFF_MS, because the agent can act on the real number.
+ */
+export function rateLimitError(host: string, headers: Record<string, string>): StageError {
+  const askedMs = parseRetryAfter(headers['retry-after'], Date.now());
+  const seconds = Math.max(1, Math.ceil((askedMs ?? DEFAULT_BACKOFF_MS) / 1000));
+  return {
+    error: 'http_429',
+    error_reason: `HTTP 429: ${host} is limiting requests`
+      + (askedMs === null ? '' : ` and asked for a pause of ${seconds} seconds`),
+    stage: 'fetch',
+    hint: `Wait ${seconds} seconds before fetching from ${host} again, or use another source`,
+    http_status: 429,
+  };
 }
 
 /** Clamp a backoff delay into `[0, MAX_BACKOFF_MS]`. */

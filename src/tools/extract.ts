@@ -24,6 +24,7 @@ import { extractBrandAsync } from '../extraction/brand.js';
 import { applyEvidenceFilter, getSourceText } from '../extraction/schema-truth.js';
 import { guardFetchUrl } from '../watch/ssrf.js';
 import { getConfig } from '../config.js';
+import { throwIfStageError } from '../fetch/error-describe.js';
 
 const log = createLogger('extract');
 
@@ -351,6 +352,7 @@ async function resolveHtml(
       renderJs: 'auto',
       useAuth: false,
     });
+    throwIfStageError(raw); // fork
     return { html: raw.html, sourceUrl: raw.finalUrl };
   }
 

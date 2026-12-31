@@ -3,6 +3,8 @@
 // actual code (ENOTFOUND/ECONNREFUSED/etc.) hides on err.cause. Drill the
 // chain so callers see what actually broke instead of a generic phrase.
 
+import type { StageError } from '../types.js';
+
 interface DescribedError {
   reason: string;
   hint?: string;
@@ -28,6 +30,16 @@ function extractCode(err: unknown, depth = 0): string | null {
   if (typeof e.code === 'string' && e.code) return e.code;
   if (e.cause) return extractCode(e.cause, depth + 1);
   return null;
+}
+
+/**
+ * fork: for callers that take page content straight from the router. The router
+ * answers a rate limit or a block with a stage error, which must not be read as
+ * a page.
+ */
+export function throwIfStageError(raw: object): void {
+  const { error, error_reason } = raw as Partial<StageError>;
+  if (typeof error === 'string') throw new Error(error_reason ?? error);
 }
 
 export function describeFetchError(err: unknown): DescribedError {

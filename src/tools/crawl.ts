@@ -17,6 +17,7 @@ import { createLogger } from '../logger.js';
 import { guardFetchUrl } from '../watch/ssrf.js';
 import { getConfig } from '../config.js';
 import { guardServeTarget } from '../daemon/rest/target-guard.js';
+import { throwIfStageError } from '../fetch/error-describe.js';
 
 const log = createLogger('crawl');
 
@@ -103,7 +104,9 @@ export async function handleCrawl(
     const rawFetchFn = async (url: string) => {
       const refused = refusal(url);
       if (refused) throw new Error(refused);
-      return router.fetch(url, { renderJs: 'never' });
+      const raw = await router.fetch(url, { renderJs: 'never' });
+      throwIfStageError(raw); // fork
+      return raw;
     };
 
     const crawler = new Crawler(fetchFn, rawFetchFn);
@@ -249,6 +252,7 @@ async function handleMapStrategy(
     const refused = refusal(url);
     if (refused) throw new Error(refused);
     const raw = await router.fetch(url, { renderJs: 'never' });
+    throwIfStageError(raw); // fork
     return { html: raw.html, finalUrl: raw.finalUrl, statusCode: raw.statusCode };
   };
 
