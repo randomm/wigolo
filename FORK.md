@@ -132,6 +132,7 @@ at the TEI root — no `/v1`). Upstream ships only the Cohere-shaped contract.
 | `src/search/engines/wikipedia.ts` | full-text `list=search` instead of `opensearch`, own spacing, operators handled | title completion finds nothing for a sentence | medium: the file is rewritten |
 | `src/search/partial-index.ts` (new), `src/search/hybrid/{signals,merge}.ts`, `src/search/core/{orchestrator,core-provider}.ts` | results only from a `partialIndex` engine do not count as the web having answered: new signal `partial_index_only`, half weight and no authority boost, not cached, not counted for agreement or pool health | full-text search finds an article for nearly any query, which kept the fallback silent | medium: small edits in two busy files |
 | `src/search/hybrid/router.ts` | when core had no results and the sidecar did, core's `warning` and `notice` are dropped and the sidecar's answer is used | clients forward these texts to agents, which then distrusted good results | low: one block after the merge |
+| `src/search/find-similar.ts` | a stage error from the router counts as a failed fetch, and the fallback takes the words of the address | the fallback gave the whole address to an extractor that removes addresses | low |
 | `src/search/status.ts`, `src/server.ts`, `src/daemon/rest/{limits,router,errors}.ts` | failed searches and dead pages are MCP results, not tool errors; short queue before a 429 | agent hosts pause a server after a few tool errors | medium |
 
 In-flight HTTP engine requests are deliberately not aborted at the pool's soft
