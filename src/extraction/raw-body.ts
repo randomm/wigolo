@@ -15,6 +15,11 @@ export interface RawBody {
 // A document that opens like HTML, whatever its content type says. XHTML counts.
 const HTML_START =
   /^\uFEFF?\s*(?:<\?xml[^>]*\?>\s*|<!--(?:(?!-->)[\s\S])*-->\s*)*<(?:!doctype\s+html|html|head|body|title|meta|link|script|style|base)\b/i;
+// The stricter test for a file whose name says it is code or prose: a Vue,
+// Svelte or MDX file may open with <script> or <style>.
+const HTML_DOCUMENT = /^\uFEFF?\s*(?:<\?xml[^>]*\?>\s*|<!--(?:(?!-->)[\s\S])*-->\s*)*<(?:!doctype\s+html|html)\b/i;
+// These names also belong to pages that a server runs and answers with HTML.
+const SERVER_PAGE_LANGUAGES = new Set(['php', 'pl']);
 
 const PROSE_EXTENSIONS = new Set(['md', 'markdown', 'mdx', 'rst', 'txt', 'text', 'adoc', 'org', 'log']);
 const CODE_EXTENSIONS = new Set([
@@ -28,7 +33,7 @@ const LANGUAGE_ALIASES = new Map<string, string>(Object.entries({
   yml: 'yaml', json5: 'json', geojson: 'json', webmanifest: 'json', ipynb: 'json', cfg: 'ini', conf: 'ini',
   svg: 'xml', xsd: 'xml', xsl: 'xml', rss: 'xml', atom: 'xml',
   mjs: 'js', cjs: 'js', javascript: 'js', ecmascript: 'js', mts: 'ts', cts: 'ts', typescript: 'ts',
-  python: 'py', h: 'c', hpp: 'cpp', cc: 'cpp', cxx: 'cpp', hh: 'cpp', kts: 'kt',
+  python: 'py', 'python-code': 'py', ruby: 'rb', perl: 'pl', 'httpd-php': 'php', h: 'c', hpp: 'cpp', cc: 'cpp', cxx: 'cpp', hh: 'cpp', kts: 'kt',
   bash: 'sh', zsh: 'sh', shellscript: 'sh', patch: 'diff', 'comma-separated-values': 'csv', 'tab-separated-values': 'tsv',
 }));
 
@@ -37,7 +42,7 @@ const AMBIGUOUS_TYPES = new Set(['application/octet-stream', 'binary/octet-strea
 // `application/*` types that are text. JSON and XML are matched by suffix.
 const TEXT_APPLICATION_TYPES = new Set([
   'javascript', 'ecmascript', 'typescript', 'yaml', 'toml', 'sql', 'graphql', 'sh', 'shellscript', 'python',
-  'ndjson', 'jsonl', 'csv',
+  'ndjson', 'jsonl', 'csv', 'ruby', 'perl', 'php', 'httpd-php', 'tex', 'python-code',
 ]);
 
 function lastSegment(url: string): string {
@@ -64,6 +69,16 @@ function languageFromUrl(url: string): string | null | undefined {
   return name.includes('.') || ext === 'dockerfile' || ext === 'makefile' ? lang : undefined;
 }
 
+/** Whether the name alone says that a body is a file, not a page. */
+function namesFile(url: string): boolean {
+  const lang = languageFromUrl(url);
+  return lang !== undefined && !SERVER_PAGE_LANGUAGES.has(lang ?? '');
+}
+
+function opensAsHtml(text: string, url: string): boolean {
+  return (namesFile(url) ? HTML_DOCUMENT : HTML_START).test(text);
+}
+
 function parsesAsJson(text: string, containersOnly: boolean): boolean {
   if (containersOnly && !/^\uFEFF?\s*[[{]/.test(text)) return false;
   try {
@@ -75,19 +90,27 @@ function parsesAsJson(text: string, containersOnly: boolean): boolean {
 }
 
 function mimeType(contentType: string | undefined): string {
-  return (contentType ?? '').split(';')[0].trim().toLowerCase();
+  // A header sent twice arrives as `text/html, text/html; charset=utf-8`.
+  return (contentType ?? '').split(/[;,]/)[0].trim().toLowerCase();
 }
 
+const BINARY = /[\0\uFFFD]/;
+
 function languageOf(text: string, mime: string, url: string): string | null | undefined {
-  if (mime === '') return parsesAsJson(text, false) ? 'json' : undefined;
+  if (mime === '') {
+    if (parsesAsJson(text, false)) return 'json';
+    const known = namesFile(url) || /^\s*<\?php\b/i.test(text);
+    return known && !BINARY.test(text) ? languageFromUrl(url) : undefined;
+  }
   if (AMBIGUOUS_TYPES.has(mime)) {
     // Undecodable bytes mean a real binary; it stays on the old path.
-    return /[\0\uFFFD]/.test(text) ? undefined : languageFromUrl(url);
+    return BINARY.test(text) ? undefined : languageFromUrl(url);
   }
 
   const [type, subtype = ''] = mime.split('/');
   if (subtype === 'html' || subtype === 'xhtml+xml' || subtype === 'xhtml') return undefined;
   if (subtype === 'json' || subtype.endsWith('+json')) return 'json';
+  if (subtype.endsWith('+yaml')) return 'yaml';
   if (subtype === 'xml' || subtype.endsWith('+xml')) return 'xml';
 
   const bare = subtype.replace(/^(?:x-|vnd\.)/, '');
@@ -122,7 +145,7 @@ export function detectRawBody(body: string, contentType: string | undefined, url
   const mime = mimeType(contentType);
   if (mime === 'text/html') return null;
   const text = mime === '' ? body : unwrapBrowserView(body);
-  if (HTML_START.test(text)) return null;
+  if (opensAsHtml(text, url)) return null;
   const lang = languageOf(text, mime, url);
   return lang === undefined ? null : { text, lang };
 }
@@ -158,11 +181,11 @@ export function rawExtraction(raw: RawBody, url: string): ExtractionResult {
  * of the original body decide. A row that could be HTML is kept.
  */
 export function wasMangledRow(url: string, bodyStart: string): boolean {
-  if (bodyStart.trim() === '' || HTML_START.test(bodyStart)) return false;
+  if (bodyStart.trim() === '' || opensAsHtml(bodyStart, url)) return false;
   const lang = languageFromUrl(url);
   if (/^\s*</.test(bodyStart)) {
-    // A README may open with a tag; so may a fragment of a real page.
-    return lang === null || /^\s*<(?:\?xml|\?php|rss|feed|rdf:RDF)\b/i.test(bodyStart);
+    // A README or a Vue file may open with a tag; so may a fragment of a real page.
+    return namesFile(url) || /^\s*<(?:\?xml|\?php|rss|feed|rdf:RDF)\b/i.test(bodyStart);
   }
   return lang !== undefined || !/<(?:!doctype\s+html|html|body)\b/i.test(bodyStart);
 }

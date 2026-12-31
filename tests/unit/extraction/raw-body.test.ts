@@ -43,6 +43,35 @@ describe('machine-readable bodies are returned as served', () => {
     expect((await extract(body, type, url)).markdown).toBe('```' + lang + '\n' + body + '```');
   });
 
+  it.each([
+    ['text/plain', 'https://x.example/App.vue', 'vue', '<script setup>\nconst a_b = 1\n</script>\n\n<template><p>x</p></template>\n'],
+    ['application/octet-stream', 'https://x.example/App.svelte', 'svelte', '<!-- c -->\n<style>\np { color: red }\n</style>\n'],
+    ['text/plain', 'https://x.example/doc.mdx', null, '<script>\nlet a_b\n</script>\n\n# Title\n'],
+    ['', 'https://x.example/App.vue', 'vue', '<script>\nlet a_b\n</script>\n'],
+    ['', 'https://x.example/a.py', 'py', PYTHON],
+    [undefined, 'https://x.example/README.md', null, '# T_x\n\n- a\n- b\n'],
+    ['application/vnd.oai.openapi+yaml', 'https://x.example/f', 'yaml', 'a:\n  - b_c\n'],
+    ['application/x-ruby', 'https://x.example/f', 'rb', 'def a_b\nend\n'],
+    ['application/x-perl', 'https://x.example/f', 'pl', 'my $a_b;\n'],
+    ['application/x-httpd-php', 'https://x.example/f', 'php', '<?php\n$a_b = 1;\n'],
+    ['application/x-tex', 'https://x.example/f', 'tex', '\\section{a_b}\nx\n'],
+    ['application/x-python-code', 'https://x.example/f', 'py', PYTHON],
+    ['', 'https://x.example/a.php', 'php', '<?php\n$a_b = 1;\n'],
+  ])('%s at %s keeps its text', async (type, url, lang, body) => {
+    expect((await extract(body, type, url)).markdown).toBe(lang === null ? body : '```' + lang + '\n' + body + '```');
+  });
+
+  it.each([
+    ['text/html, text/html; charset=utf-8', 'https://x.example/f', '<h1>Real page</h1>'],
+    ['text/plain', 'https://x.example/a.vue', '<!doctype html><html><body><h1>Real page</h1><p>Text.</p></body></html>'],
+    ['', 'https://x.example/a.php', '<div><h1>Real page</h1><p>Text.</p></div>'],
+    ['text/plain', 'https://x.example/a.php', '<head></head><h1>Real page</h1><p>Text.</p>'],
+  ])('type "%s" at %s is still a page', async (type, url, body) => {
+    const r = await extract(body, type, url);
+    expect(r.extractor).not.toBe('raw');
+    expect(r.markdown).toContain('Real page');
+  });
+
   it('returns Markdown and prose without a fence, and lists Markdown links as absolute', async () => {
     const md = '# Tool_x\n\n- item one\n- <think> tag\n\n![logo](logo.png)\n\n[guide](docs/a.md)\n\n```py\nx = 1\n```\n';
     const r = await extract(md, 'text/markdown', 'https://raw.example/repo/README.md');
@@ -129,6 +158,9 @@ describe('wasMangledRow', () => {
     ['https://x.example/README.md', '<p align="center">logo</p>\n\n# Tool'],
     ['https://x.example/feed', '<?xml version="1.0"?><rss>'],
     ['https://x.example/notes', 'plain words'],
+    ['https://x.example/App.vue', '<script setup>\nlet a'],
+    ['https://x.example/App.svelte', '<style>\np {}'],
+    ['https://x.example/a.md', '<script>\nlet a\n</script>\n# T'],
   ])('drops %s starting %s', (url, body) => expect(wasMangledRow(url, body)).toBe(true));
 
   it.each([
@@ -136,6 +168,8 @@ describe('wasMangledRow', () => {
     ['https://x.example/a.md', '<html><body>rendered</body></html>'],
     ['https://x.example/old', '<h1>No html tag</h1><p>but a page</p>'],
     ['https://x.example/a.php', '<div>page</div>'],
+    ['https://x.example/b.php', '<script>x</script><div>page</div>'],
+    ['https://x.example/a.vue', '<!DOCTYPE html><html>'],
     ['https://x.example/warn', 'Notice: x <html><body>page</body></html>'],
     ['https://x.example/a.pdf', ''],
   ])('keeps %s starting %s', (url, body) => expect(wasMangledRow(url, body)).toBe(false));
