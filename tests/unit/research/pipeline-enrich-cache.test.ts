@@ -146,6 +146,7 @@ describe('research source gathering — enrichment cache', () => {
 
     expect(enrichState.lookup).not.toHaveBeenCalled();
     expect(router.fetch).toHaveBeenCalled();
+    expect(router.fetch).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ waitForHost: true })); // fork: 429
     expect(result.sources.find((s) => s.url === url)!.content_cached).toBeUndefined();
   });
 

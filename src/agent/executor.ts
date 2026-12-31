@@ -323,7 +323,7 @@ async function fetchWithTimeout(
         controller.abort();
       }, timeoutMs);
     });
-    const fetched = router.fetch(url, { renderJs: 'auto', signal: controller.signal });
+    const fetched = router.fetch(url, { renderJs: 'auto', signal: controller.signal, waitForHost: true });
     // The timer may win the race; the aborted fetch then rejects with no awaiter.
     fetched.catch(() => {});
     return await Promise.race([fetched, timedOut]);

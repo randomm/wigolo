@@ -410,12 +410,13 @@ export async function handleFetch(
       screenshot: input.screenshot,
       actions: input.actions,
       mode,
+      waitForHost: true, // fork: 429
     });
 
     // stealth mode can return a StageError (e.g., playwright_not_installed,
     // playwright_fetch_failed). Surface it directly.
     if ('error' in raw && typeof (raw as { error?: unknown }).error === 'string') {
-      const stageErr = raw as unknown as { error: string; error_reason?: string; stage?: string; hint?: string; http_status?: number; statusCode?: number; challenge_class?: FetchOutput['challenge_class']; solve_method?: FetchOutput['solve_method'] };
+      const stageErr = raw as unknown as { error: string; error_reason?: string; stage?: string; hint?: string; http_status?: number; statusCode?: number; challenge_class?: FetchOutput['challenge_class']; solve_method?: FetchOutput['solve_method']; retry_after_seconds?: number };
       // A StageError carries its upstream status as `http_status` (see StageError
       // in types.ts); some raw fetch shapes use `statusCode`. Read whichever is a
       // number so a blocked_by_challenge status reaches the crawl cooldown.
@@ -432,6 +433,7 @@ export async function handleFetch(
         // stage errors without a known status (SSRF/validation) stay unset.
         ...(stageStatus !== undefined ? { http_status: stageStatus } : {}),
         ...(stageErr.hint ? { hint: stageErr.hint } : {}),
+        ...(stageErr.retry_after_seconds !== undefined ? { retry_after_seconds: stageErr.retry_after_seconds } : {}), // fork: 429
         // Solve-ladder provenance on a blocked_by_challenge stage error — the
         // classified challenge class + a null solve method (honest ceiling).
         ...(stageErr.challenge_class !== undefined ? { challenge_class: stageErr.challenge_class } : {}),

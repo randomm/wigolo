@@ -2,7 +2,7 @@ import { createServer, type Server, type ServerResponse } from 'node:http';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { resetConfig } from '../../../src/config.js';
 import { initDatabase, closeDatabase } from '../../../src/cache/db.js';
-import { getBackoff, getCachedContent } from '../../../src/cache/store.js';
+import { getBackoff, getCachedContent, recordBackoff } from '../../../src/cache/store.js';
 import { httpFetch } from '../../../src/fetch/http-client.js';
 import { SmartRouter, type BrowserPoolInterface, type TlsFetcher } from '../../../src/fetch/router.js';
 import type { BrowserAcquirer } from '../../../src/fetch/browser-acquire.js';
@@ -73,8 +73,83 @@ describe('HTTP 429 is a rate limit, not a failure of the host or a bot wall', ()
   it('gives a wait when the site named none', async () => {
     respond = limited();
     const r = await handleFetch({ url }, makeRouter());
-    expect(!r.ok && r.hint).toContain('60 seconds');
+    expect(!r.ok && r.hint).toContain('5 seconds');
     expect(hits).toBe(1);
+  });
+
+  it('parks a host that named no wait for longer after each refusal, and for as long as it says', async () => {
+    respond = limited();
+    const router = makeRouter();
+    for (const seconds of [5, 10, 20]) {
+      const r = await handleFetch({ url }, router);
+      expect(!r.ok && r.hint).toContain(`Wait ${seconds} seconds`);
+      expect(Math.round((getBackoff('127.0.0.1')! - Date.now()) / 1000)).toBe(seconds);
+      recordBackoff('127.0.0.1', Date.now() - 1);
+    }
+    respond = (res, hit) => hit === 4 ? res.writeHead(200, { 'content-type': 'text/html' }).end(PAGE) : limited()(res);
+    expect((await handleFetch({ url }, router)).ok).toBe(true);
+    const r = await handleFetch({ url: `${url}2` }, router);
+    expect(!r.ok && r.hint).toContain('Wait 5 seconds');
+  });
+
+  it('counts several refusals at once as one', async () => {
+    respond = limited();
+    const router = makeRouter();
+    await Promise.all([1, 2, 3, 4].map((i) => handleFetch({ url: `${url}${i}` }, router)));
+    expect(getBackoff('127.0.0.1')! - Date.now()).toBeLessThanOrEqual(5000);
+  });
+
+  it('waits out a short pause before asking a parked host', async () => {
+    respond = (res) => res.writeHead(200, { 'content-type': 'text/html' }).end(PAGE);
+    recordBackoff('127.0.0.1', Date.now() + 600);
+    const results = await Promise.all([1, 2, 3].map((i) => handleFetch({ url: `${url}${i}` }, makeRouter())));
+    expect(results.map((r) => r.ok)).toEqual([true, true, true]);
+    recordBackoff('127.0.0.1', Date.now() + 600);
+    expect((await makeRouter().fetch(url)).statusCode).toBe(429); // search has no time to wait
+  });
+
+  it('asks once more, after a pause, when the site named none', async () => {
+    process.env.FETCH_TIMEOUT_MS = '10000';
+    resetConfig();
+    respond = (res, hit) => hit === 1 ? limited()(res) : res.writeHead(200, { 'content-type': 'text/html' }).end(PAGE);
+    expect((await handleFetch({ url }, makeRouter())).ok).toBe(true);
+    expect(hits).toBe(2);
+  }, 15_000);
+
+  it('parks the host for an unusable Retry-After and names a usable wait', async () => {
+    respond = limited('9'.repeat(400));
+    const r = await handleFetch({ url }, makeRouter());
+    expect(!r.ok && r.hint).toContain('Wait 5 seconds');
+    expect(getBackoff('127.0.0.1')).toBeGreaterThan(Date.now());
+  });
+
+  it.each([
+    ['https://site.example/p', 'https://www.site.example/p', true],
+    ['https://www.site.example/p', 'https://site.example/p', true],
+    ['https://short.example/p', 'https://site.example/p', false],
+  ])('a 429 for %s from %s parks the host that was asked: %s', async (asked, final, parked) => {
+    const router = new SmartRouter({
+      httpClient: { fetch: async () => ({ url: asked, finalUrl: final, html: 'Too many', contentType: 'text/plain', statusCode: 429, headers: { 'retry-after': '90' } }) },
+      browserPool: { fetchWithBrowser: browser } as unknown as BrowserPoolInterface,
+      pdfProbe: async () => false,
+    });
+    await router.fetch(asked);
+    expect(getBackoff(new URL(final).hostname)).toBeGreaterThan(Date.now());
+    expect(getBackoff(new URL(asked).hostname) !== null).toBe(parked);
+  });
+
+  it('labels a 429 from the direct retry behind a proxy', async () => {
+    Object.assign(process.env, { USE_PROXY: 'true', PROXY_URL: 'http://127.0.0.1:9', WIGOLO_PROXY_BYPASS_ON_CHALLENGE: 'true' });
+    resetConfig();
+    respond = limited();
+    browser.mockImplementation(async (u) => ({
+      url: u, finalUrl: u, html: STYLED_429, contentType: 'text/html', statusCode: 429, method: 'browser',
+      headers: browser.mock.calls.length === 1 ? { 'cf-mitigated': 'challenge' } : { 'retry-after': '90' },
+    }));
+    const r = await handleFetch({ url, render_js: 'always' }, makeRouter());
+    expect(browser).toHaveBeenCalledTimes(2);
+    expect(r).toMatchObject({ ok: false, error: 'http_429' });
+    expect(getBackoff('127.0.0.1')).toBeGreaterThan(Date.now() + 80_000);
   });
 
   it('waits out a Retry-After that fits the time budget, then reads the page', async () => {

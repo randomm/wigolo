@@ -462,7 +462,7 @@ async function fetchSources(
       const fetchAbort = new AbortController();
       let timer: ReturnType<typeof setTimeout> | undefined;
       const raw = await Promise.race([
-        router.fetch(result.url, { renderJs: 'auto', signal: fetchAbort.signal }),
+        router.fetch(result.url, { renderJs: 'auto', signal: fetchAbort.signal, waitForHost: true }),
         new Promise<never>((_, reject) => {
           timer = setTimeout(() => {
             reject(new Error('fetch timeout'));

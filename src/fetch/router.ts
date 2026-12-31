@@ -29,6 +29,7 @@ import {
   clampBackoffMs,
   rateLimitError,
   DEFAULT_BACKOFF_MS,
+  MAX_BACKOFF_MS,
 } from './politeness.js';
 import { resolveStealthUA } from './stealth.js';
 import {
@@ -118,6 +119,9 @@ export interface RouterFetchOptions {
    *  will be cancelled when the signal fires. No behavior change — signal is
    *  only plumbed here; enforcement lives in the HTTP client and browser pool. */
   signal?: AbortSignal;
+  /** fork: 429. Wait out a pause that fits the fetch time limit instead of
+   *  failing at once. Search leaves it unset: it has other results to read. */
+  waitForHost?: boolean;
 }
 
 export interface HttpClient {
@@ -415,6 +419,12 @@ function isPlainRateLimit(r: { statusCode: number; html: string; headers: Record
   return r.statusCode === 429 && !isChallengeResponse(r.statusCode, r.html, r.headers);
 }
 
+// fork: `example.com` and `www.example.com` limit requests together. A link
+// shortener or a DOI resolver does not share a limit with the sites it points to.
+function isSameSite(a: string, b: string): boolean {
+  return a === b || a.endsWith(`.${b}`) || b.endsWith(`.${a}`);
+}
+
 // fork: the least time worth starting a second request with after a 429.
 const MIN_RETRY_BUDGET_MS = 1000;
 
@@ -668,44 +678,71 @@ export class SmartRouter {
       timeoutMs?: number;
       conditionalHeaders?: RouterFetchOptions['conditionalHeaders'];
       signal?: AbortSignal;
+      waitForHost?: boolean;
     },
   ): Promise<Awaited<ReturnType<HttpClient['fetch']>>> {
     if (!this.httpClient) throw new Error('SmartRouter: httpClient not configured');
     let host: string | null = null;
     try { host = new URL(url).hostname; } catch { host = null; }
     const headers = host ? this.withClearanceHeader(host, 'http', opts.headers) : opts.headers;
-    // fork: 429. Park the host, and ask once more only when the pause the site
-    // named fits what is left of this request's time.
+    // fork: 429. Park the host, and ask once more only when the pause fits what
+    // is left of this request's time. A pause the site did not name is waited out
+    // only for a caller that asked for it.
     const startedAt = Date.now();
     const result = await this.httpClient.fetch(url, { ...opts, headers });
-    if (!isPlainRateLimit(result)) return result;
-    this.parkHost(result);
-    const askedMs = parseRetryAfter(result.headers['retry-after'], Date.now());
+    if (!isPlainRateLimit(result)) {
+      if (host) this.unnamedPauses.delete(host);
+      return result;
+    }
+    const parkedMs = this.parkHost(url, result);
+    const askedMs = parseRetryAfter(result.headers['retry-after'], Date.now())
+      ?? (opts.waitForHost ? parkedMs : null);
     if (askedMs === null) return result;
     const waitMs = Math.max(askedMs, 1000);
     const leftMs = (opts.timeoutMs ?? getConfig().fetchTimeoutMs) - (Date.now() - startedAt) - waitMs;
     if (!(leftMs >= MIN_RETRY_BUDGET_MS) || !(await pause(waitMs, opts.signal))) return result;
     try {
       const second = await this.httpClient.fetch(url, { ...opts, headers, timeoutMs: leftMs });
-      if (isPlainRateLimit(second)) this.parkHost(second);
+      if (isPlainRateLimit(second)) this.parkHost(url, second);
+      else if (host) this.unnamedPauses.delete(host);
       return second;
     } catch {
       return result;
     }
   }
 
-  // fork: honour Retry-After for later fetches too. The host that answered is
-  // parked, which after a redirect is not the one that was asked.
-  private parkHost(result: { finalUrl: string; headers: Record<string, string> }): void {
-    const backoffMs = clampBackoffMs(
-      parseRetryAfter(result.headers['retry-after'], Date.now()) ?? DEFAULT_BACKOFF_MS,
-    );
+  // fork: the last pause of each host that refused without naming one.
+  private readonly unnamedPauses = new Map<string, { until: number; ms: number }>();
+
+  /** The pause for a 429 without a usable Retry-After: longer each time the host refuses again. */
+  private unnamedPauseMs(host: string): number {
+    const now = Date.now();
+    // Requests sent together are refused together. That is one refusal.
+    const activeMs = this.backoffLeftMs(host);
+    if (activeMs > 0) return activeMs;
+    const last = this.unnamedPauses.get(host);
+    const ms = last && now - last.until < MAX_BACKOFF_MS ? clampBackoffMs(last.ms * 2) : DEFAULT_BACKOFF_MS;
+    this.unnamedPauses.set(host, { until: now + ms, ms });
+    return ms;
+  }
+
+  // fork: honour Retry-After for later fetches too. After a redirect the host
+  // that answered is parked, and with it the one that was asked if both are one
+  // site, because the window check knows only that one. Returns the pause.
+  private parkHost(url: string, result: { finalUrl: string; headers: Record<string, string> }): number {
     try {
       const host = new URL(result.finalUrl).hostname;
-      this.clearanceStore.recordBackoff(host, Date.now() + backoffMs);
+      const asked = new URL(url).hostname;
+      const namedMs = parseRetryAfter(result.headers['retry-after'], Date.now());
+      const backoffMs = namedMs === null ? this.unnamedPauseMs(host) : clampBackoffMs(namedMs);
+      const until = Date.now() + backoffMs;
+      this.clearanceStore.recordBackoff(host, until);
+      if (asked !== host && isSameSite(asked, host)) this.clearanceStore.recordBackoff(asked, until);
       createLogger('fetch').debug('rate-limited, backing off', { host, backoffSeconds: Math.round(backoffMs / 1000) });
+      return backoffMs;
     } catch {
       // Best-effort: a persistence miss must not hide the 429.
+      return DEFAULT_BACKOFF_MS;
     }
   }
 
@@ -713,7 +750,23 @@ export class SmartRouter {
   // error, so no caller takes its body for a page.
   private labelRateLimit(raw: RawFetchResult): RawFetchResult {
     if (!isPlainRateLimit(raw)) return raw;
-    return { ...raw, html: '', ...rateLimitError(new URL(raw.finalUrl).hostname, raw.headers) };
+    const host = new URL(raw.finalUrl).hostname;
+    return { ...raw, html: '', ...rateLimitError(host, raw.headers, this.backoffLeftMs(host) || DEFAULT_BACKOFF_MS) };
+  }
+
+  private backoffLeftMs(host: string): number {
+    try {
+      return Math.max(0, (this.clearanceStore.getBackoff(host) ?? 0) - Date.now());
+    } catch {
+      return 0;
+    }
+  }
+
+  // fork: wait out a pause that fits the fetch time limit. The margin keeps an
+  // early timer from finding the window still open.
+  private async waitForHost(host: string, options: RouterFetchOptions): Promise<void> {
+    const leftMs = options.waitForHost ? this.backoffLeftMs(host) : 0;
+    if (leftMs > 0 && leftMs <= getConfig().fetchTimeoutMs) await pause(leftMs + 20, options.signal);
   }
 
   private makeDefaultHttpFetcher(): HttpFetcher {
@@ -854,7 +907,7 @@ export class SmartRouter {
       // still-challenge; normal content passes through unchanged.
       const guarded = this.guardChallengeShell(await this.browserPool.fetchWithBrowser(url, browserOptions));
       if (!isStageError(guarded) && isPlainRateLimit(guarded)) { // fork: 429
-        this.parkHost(guarded);
+        this.parkHost(url, guarded);
         return this.labelRateLimit(guarded);
       }
       // A guarded still-challenge (StageError) is a managed-challenge block just
@@ -931,6 +984,10 @@ export class SmartRouter {
       );
       // Still blocked, or "cleared" onto a block page with no challenge marker — fall through to fast-fail.
       if (isStageError(direct) || isBlockPageAfterPass(direct.html)) return null;
+      if (isPlainRateLimit(direct)) { // fork: 429
+        this.parkHost(url, direct);
+        return this.labelRateLimit(direct);
+      }
       logger.info('direct-egress retry cleared the managed challenge', { url });
       return direct;
     } catch {
@@ -1087,6 +1144,7 @@ export class SmartRouter {
       // A 429 backoff window is the origin rate-limiting us — stealth is the
       // retry-past-a-block escape hatch, but it cannot clear a rate limit, so
       // it respects the window too rather than hammering the origin.
+      await this.waitForHost(domain, options); // fork: 429
       const stealthBackoff = this.backoffWindowResult(url, domain);
       if (stealthBackoff) {
         logger.debug('host in rate-limit backoff window — skipping stealth origin fetch', { url, domain });
@@ -1273,6 +1331,7 @@ export class SmartRouter {
     // origin — a 429 means the origin is rate-limiting us, so re-hammering it
     // (any tier) does not help. Expired/absent windows fall through and fetch
     // normally (no false positives).
+    await this.waitForHost(domain, options); // fork: 429
     const autoBackoff = this.backoffWindowResult(url, domain);
     if (autoBackoff) {
       logger.debug('host in rate-limit backoff window — skipping origin fetch', { url, domain });
@@ -1319,7 +1378,7 @@ export class SmartRouter {
     // Try HTTP first
     try {
       if (!this.httpClient) throw new Error('SmartRouter: httpClient not configured');
-      let result = await this.httpClientFetch(url, { headers, conditionalHeaders, signal });
+      let result = await this.httpClientFetch(url, { headers, conditionalHeaders, signal, waitForHost: options.waitForHost });
 
       // 304 = unchanged: pass through; never escalate to a browser.
       if (result.statusCode === 304) {
@@ -1712,7 +1771,7 @@ export class SmartRouter {
 
     // fork: a 429 here is not a healthy visit either: park the host, report it.
     if (isPlainRateLimit(r)) {
-      this.parkHost(r);
+      this.parkHost(url, r);
       return { ok: true, result: this.labelRateLimit({ ...r, method: 'tls-impersonation' }) };
     }
 

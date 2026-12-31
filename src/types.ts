@@ -14,6 +14,8 @@ export interface StageError {
   /** Upstream HTTP status when the stage failure carries one (e.g. anti-bot 403/429).
    * Lets the crawl rate-limiter adapt pace per-domain. Absent when no status exists. */
   http_status?: number;
+  /** fork: on a rate limit, the pause before the site may be asked again. */
+  retry_after_seconds?: number;
   /**
    * Solve-ladder provenance on a `blocked_by_challenge` stage error: the coarse
    * challenge class the classifier assigned, and the solve method — always
