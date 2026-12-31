@@ -42,6 +42,7 @@ import {
 import { ChallengeBlockedError } from './browser-pool.js';
 import { isBlockPageAfterPass } from './blocked-page.js';
 import { isResponseTooLarge } from './read-capped.js';
+import { detectRawBody } from '../extraction/raw-body.js';
 import { classifyChallenge } from './challenge-classify.js';
 import { BrowserAcquirer, BROWSER_INSTALLING_NOTE, BROWSER_UNAVAILABLE_ERROR } from './browser-acquire.js';
 import { BrowserLaunchError, BROWSER_ENGINE_UNAVAILABLE, PLAYWRIGHT_NOT_INSTALLED } from './machine-failure.js';
@@ -259,7 +260,12 @@ export interface EscapeHatchFetchers {
 interface DomainStats {
   failureCount: number;
   preferPlaywright: boolean;
+  /** fork: epoch ms when a learned preference ends. Unset for pre-listed SPA domains. */
+  preferPlaywrightUntil?: number;
 }
+
+// fork: a site that needed the browser once is tried over HTTP again after this.
+const BROWSER_PREFERENCE_TTL_MS = 60 * 60 * 1000;
 
 // Path extensions that a browser treats as a file download rather than a
 // navigable document. Chromium fires a download event / throws "Download is
@@ -1392,7 +1398,7 @@ export class SmartRouter {
           httpStatus: result.statusCode,
           signal: describeAntiBot(result.statusCode, result.html),
         });
-        stats.preferPlaywright = true;
+        this.preferBrowser(stats, domain);
         return this.browserFetch(url, {
           headers,
           screenshot,
@@ -1417,7 +1423,7 @@ export class SmartRouter {
           httpStatus: result.statusCode,
           tlsReason: tlsTry.reason,
         });
-        stats.preferPlaywright = true;
+        this.preferBrowser(stats, domain);
         return this.browserFetch(url, {
           headers,
           screenshot,
@@ -1447,7 +1453,7 @@ export class SmartRouter {
           httpStatus: result.statusCode,
           signal: describeAntiBot(result.statusCode, result.html),
         });
-        stats.preferPlaywright = true;
+        this.preferBrowser(stats, domain);
         return this.browserFetch(url, {
           headers,
           screenshot,
@@ -1464,9 +1470,11 @@ export class SmartRouter {
       // stage errors.
       const status = result.statusCode;
       const isSuccessful = status >= 200 && status < 300;
-      if (isSuccessful && contentAppearsEmpty(result.html)) {
+      // fork: a short JSON or text reply such as `[]` is complete, not a shell.
+      const isHtml = detectRawBody(result.html, result.contentType, url) === null;
+      if (isSuccessful && isHtml && contentAppearsEmpty(result.html)) {
         logger.info('SPA shell detected, marking domain for playwright', { url, domain });
-        stats.preferPlaywright = true;
+        this.preferBrowser(stats, domain);
         // Benign SPA render — anti-bot hardening only when the mode is 'on'.
         return this.browserFetch(url, {
           headers,
@@ -1529,7 +1537,7 @@ export class SmartRouter {
 
       if (stats.failureCount >= threshold) {
         logger.info('failure threshold reached, marking domain for playwright', { url, domain, threshold });
-        stats.preferPlaywright = true;
+        this.preferBrowser(stats, domain);
         // Repeated plain-HTTP failure is not itself an anti-bot signal —
         // harden only when the mode is 'on'.
         return this.browserFetch(url, {
@@ -1571,7 +1579,17 @@ export class SmartRouter {
       };
       this.domainMap.set(domain, stats);
     }
+    // fork: a learned preference has run out; try HTTP first again.
+    if (stats.preferPlaywrightUntil !== undefined && Date.now() >= stats.preferPlaywrightUntil) {
+      stats.preferPlaywright = false;
+      stats.preferPlaywrightUntil = undefined;
+    }
     return stats;
+  }
+
+  private preferBrowser(stats: DomainStats, domain: string): void {
+    stats.preferPlaywright = true;
+    if (!isKnownSpaDomain(domain)) stats.preferPlaywrightUntil = Date.now() + BROWSER_PREFERENCE_TTL_MS;
   }
 
   // Exposed for testing — callers should not branch on this.
