@@ -26,6 +26,8 @@
 - **fork** Searches still running when `research` reaches its time limit are cancelled, and the last-resort browser search no longer runs past the search deadline.
 
 ### Fixed
+- **fork** Pages on Wikipedia and the other Wikimedia sites load again over plain HTTP. Wikimedia answers an automated client that uses a browser's name with a 429, so `wigolo` now says who it is there. A user agent you set yourself still wins.
+- **fork** Links without a host (`http:///url?…`), which the aggregator sometimes returns for Google, are left out of the results. Nothing can open them.
 - **fork** `find_similar` uses the words of the address when the page refuses the fetch. Before, a refused fetch and a failed one both left it without any search terms.
 - **fork** In hybrid mode, results found by the aggregator no longer carry the warning or notice of the direct engines' failed attempt, such as "all engines failed or no results". With `format: "answer"` such a search now returns the aggregator's answer instead of none, and `citations` and `citations_xml` name its pages. The same holds when the direct engines found only Wikipedia articles. If the merge left out a page that answer cites, the answer is written again from the pages in `results`.
 - **fork** The Wikipedia engine finds articles for questions and sentences. It asked for title completions before, which return nothing for most queries. It drops operators Wikipedia does not know, asks nothing when `site:` or the domain filters leave Wikipedia out, and sends requests at least 6 seconds apart. A search that also asks web engines does not wait for that gap unless it names the engine or the site: it goes on without Wikipedia, whose telemetry row then says `skipped` with the reason `not_needed`.

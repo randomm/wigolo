@@ -62,8 +62,15 @@ const DEFAULT_USER_AGENTS = [
   'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
 ];
 
-function getRotatingUserAgent(config: { userAgent?: string | null }): string {
+// fork: Wikimedia's robot policy asks automated clients to say who they are, and
+// its servers answer a browser's name from us with a 429.
+const WIKIMEDIA_HOST =
+  /(?:^|\.)(?:wikipedia|wikimedia|wiktionary|wikidata|wikibooks|wikiquote|wikisource|wikinews|wikiversity|wikivoyage|mediawiki)\.org$/;
+const HONEST_USER_AGENT = 'wigolo/0.1 (https://github.com/KnockOutEZ/wigolo)';
+
+function getRotatingUserAgent(config: { userAgent?: string | null }, url: string): string {
   if (config.userAgent) return config.userAgent;
+  if (WIKIMEDIA_HOST.test(new URL(url).hostname)) return HONEST_USER_AGENT;
   return DEFAULT_USER_AGENTS[Math.floor(Math.random() * DEFAULT_USER_AGENTS.length)];
 }
 
@@ -289,7 +296,7 @@ async function fetchWithRedirects(
     try {
     let response: Response;
     try {
-      const ua = getRotatingUserAgent(getConfig());
+      const ua = getRotatingUserAgent(getConfig(), currentUrl);
       const mergedHeaders: Record<string, string> = { 'User-Agent': ua, ...hopHeaders };
       // Conditional GET: inject If-None-Match / If-Modified-Since so the
       // server can return 304 + no body when the resource hasn't changed.

@@ -103,6 +103,9 @@ export class SearxngClient implements SearchEngine {
     }
 
     const data = (await response.json()) as SearxngApiResponse;
+    // fork: Google's wrapped links can come back without a host (`http:///url?…`).
+    // Nothing can open them, and a URL parser would read `url` as the host.
+    data.results = data.results.filter((r) => !/^https?:\/{3}/i.test(r.url));
     const total = data.results.length;
 
     // fork: no results while engines were blocked is a failed search, not an
