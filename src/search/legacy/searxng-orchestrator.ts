@@ -298,9 +298,10 @@ async function runLegacyBatch(input: SearchInput, ctx: SearchContext, errors: st
     const cacheKey = legacyCacheKey(normalizedQueries, input, mode);
 
     const staleMaxSeconds = mode === 'cache' ? config.fastStaleMaxHours * 3600 : 0;
-    const cached = input.force_refresh
-      ? null
-      : getCachedSearchResults(cacheKey, { staleMaxSeconds });
+    // fork: a paid fallback must not reuse the search cache.
+    const cached = !ctx.noResultCache && !input.force_refresh
+      ? getCachedSearchResults(cacheKey, { staleMaxSeconds })
+      : null;
     if (cached && !includeContent) {
       log.info('serving multi-query search results from cache', {
         queries: normalizedQueries,
@@ -465,7 +466,8 @@ async function runLegacyBatch(input: SearchInput, ctx: SearchContext, errors: st
     // A zero-result run must not be served back later as "empty", and a set
     // built while an engine failed is incomplete: a hit would skip the retry
     // and drop the failure from the status and warning.
-    if (results.length > 0 && errors.length === 0) {
+    // fork: a paid fallback must not write the search cache.
+    if (!ctx.noResultCache && results.length > 0 && errors.length === 0) {
       try {
         cacheSearchResults(cacheKey, results, enginesUsed);
       } catch (err) {
@@ -548,9 +550,10 @@ async function runLegacyBatch(input: SearchInput, ctx: SearchContext, errors: st
   const queryStr = input.query as string;
 
   const staleMaxSeconds = mode === 'cache' ? config.fastStaleMaxHours * 3600 : 0;
-  const cached = input.force_refresh
-    ? null
-    : getCachedSearchResults(legacyCacheKey(queryStr, input, mode), { staleMaxSeconds });
+  // fork: a paid fallback must not reuse the search cache.
+  const cached = !ctx.noResultCache && !input.force_refresh
+    ? getCachedSearchResults(legacyCacheKey(queryStr, input, mode), { staleMaxSeconds })
+    : null;
   if (cached && !includeContent) {
     log.info('serving search results from cache', {
       query: queryStr,
@@ -721,7 +724,8 @@ async function runLegacyBatch(input: SearchInput, ctx: SearchContext, errors: st
     fetchElapsed = Date.now() - fetchStart;
   }
 
-  if (results.length > 0 && errors.length === 0) {
+  // fork: a paid fallback must not write the search cache.
+  if (!ctx.noResultCache && results.length > 0 && errors.length === 0) {
     try {
       cacheSearchResults(legacyCacheKey(queryStr, input, mode), results, [...enginesUsed]);
     } catch (err) {

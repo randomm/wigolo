@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Added
+- **fork** Hybrid search can ask Kagi last when the free engines are weak, using `WIGOLO_KAGI_API_KEY`; daily and monthly spending limits (`WIGOLO_KAGI_DAILY_BUDGET_USD`, default 2 USD, and `WIGOLO_KAGI_MONTHLY_BUDGET_USD`, default 10 USD) cap requests at 0.012 USD each, with at most one request per search.
 - **fork** `WIGOLO_CACHE_MAX_AGE_DAYS` optionally removes old pages and long-expired search results in the serve/daemon process, including their vector entries, in small batches. The default `0` keeps today's no-age-deletion behavior; freed database space is reused rather than shrinking the file.
 - Enrichment cache reads: the search result-enrichment stage and research source gathering now serve eligible `url_cache` rows instead of re-fetching pages they already hold. Queries with temporal intent ("latest", dates, news-shaped) only accept rows inside `WIGOLO_ENRICH_TEMPORAL_MAX_AGE_MIN` (default 15; `0` disables); evergreen queries accept rows up to `CACHE_TTL_CONTENT` + `WIGOLO_ENRICH_EVERGREEN_STALE_GRACE_HOURS` (default 24) and flag them `content_stale` (plus `content_cached`/`content_cached_at` on every serve). Shell-labelled and blank rows are never served; `force_refresh: true` (also new on `research`) bypasses.
 - `WIGOLO_RERANK_API_FORMAT=cohere|tei` selects the remote reranker contract. `tei` speaks Text Embeddings Inference natively: `{query, texts}` in, a bare `[{index, score}]` array out, base URL at the TEI root (no `/v1`). Parsing is case-insensitive; an unknown value uses `cohere`.

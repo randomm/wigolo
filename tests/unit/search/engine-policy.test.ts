@@ -13,7 +13,7 @@ import {
   getEnginePolicy,
   type EnginePolicy,
 } from '../../../src/search/core/engine-health.js';
-import { formatEnginePolicyLines } from '../../../src/cli/doctor.js';
+import { formatEnginePolicyLines, formatKagiDoctorLine } from '../../../src/cli/doctor.js';
 import { resetConfig } from '../../../src/config.js';
 import { _resetGeneralEnginesForTest } from '../../../src/search/core/verticals/general.js';
 import { _resetImageEnginesForTest } from '../../../src/search/core/verticals/images.js';
@@ -143,6 +143,37 @@ describe('getEnginePolicy', () => {
       expect(typeof e.active).toBe('boolean');
     }
     expect(policy.disabled.every((n) => typeof n === 'string')).toBe(true);
+  });
+});
+
+describe('formatKagiDoctorLine', () => {
+  const cfg = {
+    kagiApiKey: 'secret-kagi-value',
+    kagiDailyBudgetUsd: 2,
+    kagiMonthlyBudgetUsd: 10,
+  };
+
+  it('is inactive without a key and never prints the key', () => {
+    const line = formatKagiDoctorLine({ ...cfg, kagiApiKey: null });
+    expect(line).toMatch(/kagi: inactive/);
+    expect(line).not.toContain('secret-kagi-value');
+  });
+
+  it('says off when a limit is 0 or the engine is disabled', () => {
+    expect(formatKagiDoctorLine({ ...cfg, kagiDailyBudgetUsd: 0 })).toMatch(/kagi: off/);
+    expect(formatKagiDoctorLine({ ...cfg, searchDisabledEngines: new Set(['kagi']) })).toMatch(/kagi: off/);
+  });
+
+  it('shows monthly and daily spending when a key is configured', () => {
+    const line = formatKagiDoctorLine(cfg, {
+      todayMicroUsd: 12_000,
+      monthMicroUsd: 36_000,
+      requestsToday: 1,
+      requestsMonth: 3,
+    });
+    expect(line).toContain('0.04 of 10 USD this month');
+    expect(line).toContain('0.01 of 2 USD today');
+    expect(line).not.toContain('secret-kagi-value');
   });
 });
 

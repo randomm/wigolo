@@ -42,6 +42,9 @@ wigolo config --cleanup cache              # cache|embeddings|models|browser|sea
 | --- | --- | --- |
 | `WIGOLO_SEARCH` | `core` | Backend selector: `core`, `searxng`, or `hybrid`. |
 | `BRAVE_API_KEY` | unset | Enables the optional Brave engines (general + images). |
+| `WIGOLO_KAGI_API_KEY` | unset | **fork** — Enables paid Kagi only in hybrid mode when the free engines return no results or weak results. Costs 12 USD per 1,000 requests. |
+| `WIGOLO_KAGI_DAILY_BUDGET_USD` | `2` | **fork** — Maximum Kagi spending per UTC day. `0` turns Kagi off. |
+| `WIGOLO_KAGI_MONTHLY_BUDGET_USD` | `10` | **fork** — Maximum Kagi spending per UTC month. `0` turns Kagi off. |
 | `WIGOLO_MARGINALIA_API_KEY` | unset | Your own Marginalia API key, sent instead of the shared `public` key when you select the opt-in `marginalia` engine. |
 | `WIGOLO_GITHUB_TOKEN` | unset | Authenticates the GitHub code-search engine (higher rate limit, private-org hydration). |
 | `WIGOLO_RSS_FEEDS` | unset | Comma-separated feed URLs mixed into news-category results. |

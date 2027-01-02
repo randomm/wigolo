@@ -14,6 +14,8 @@ import { getConfig } from '../config.js';
 import { RemoteRerankProvider } from '../search/reranker/remote-rerank-provider.js';
 import { RemoteEmbedProvider } from '../embedding/remote-embed-provider.js';
 import { initDatabase, closeDatabase } from '../cache/db.js';
+// fork: persistent paid-usage totals for the Kagi doctor line.
+import { paidUsage, type PaidUsage } from '../cache/paid-usage.js';
 import { isNativeAbiMismatch } from '../util/native-abi.js';
 import { getCacheStats } from '../cache/store.js';
 import { getBackgroundIndexQueue } from '../embedding/background-queue.js';
@@ -308,6 +310,25 @@ export function formatEnginePolicyLines(policy: EnginePolicy): string[] {
     .map((e) => `${e.name}=${e.active ? 'active' : 'inactive'}`)
     .join('  ')}`;
   return [disabledLine, optionalLine];
+}
+
+// fork: Kagi is intentionally not in a vertical roster or engine policy pool.
+export function formatKagiDoctorLine(
+  cfg: {
+    kagiApiKey: string | null;
+    kagiDailyBudgetUsd: number;
+    kagiMonthlyBudgetUsd: number;
+    searchDisabledEngines?: ReadonlySet<string>;
+  },
+  usage?: PaidUsage,
+): string {
+  if (!cfg.kagiApiKey) return '  kagi: inactive (set WIGOLO_KAGI_API_KEY)';
+  if (!(cfg.kagiDailyBudgetUsd > 0) || !(cfg.kagiMonthlyBudgetUsd > 0)) return '  kagi: off (a spending limit is 0)';
+  if (cfg.searchDisabledEngines?.has('kagi')) return '  kagi: off (WIGOLO_DISABLE_ENGINES)';
+  if (!usage) return '  kagi: active (spending usage unavailable)';
+  const monthUsd = (usage.monthMicroUsd / 1_000_000).toFixed(2);
+  const todayUsd = (usage.todayMicroUsd / 1_000_000).toFixed(2);
+  return `  kagi: active (${monthUsd} of ${cfg.kagiMonthlyBudgetUsd} USD this month, ${todayUsd} of ${cfg.kagiDailyBudgetUsd} USD today)`;
 }
 
 /**
@@ -991,6 +1012,21 @@ async function runDoctorInner(dataDir: string, opts?: DoctorOptions): Promise<nu
     for (const line of formatEnginePolicyLines(getEnginePolicy())) {
       out(line);
     }
+    // fork: show Kagi's persistent spending without exposing its credential.
+    let kagiUsage: PaidUsage | undefined;
+    if (getConfig().kagiApiKey) {
+      try {
+        kagiUsage = paidUsage('kagi');
+      } catch {
+        try {
+          initDatabase(join(dataDir, 'wigolo.db'));
+          kagiUsage = paidUsage('kagi');
+        } catch {
+          // The regular SQLite doctor check below reports the underlying error.
+        }
+      }
+    }
+    out(formatKagiDoctorLine(getConfig(), kagiUsage));
   } catch (err) {
     out(`  (engine policy view failed: ${errorLine(err)})`);
   }

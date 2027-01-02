@@ -527,8 +527,9 @@ describe('SEARCH_ENGINE_NAMES drift pin (all six verticals)', () => {
     ];
     expect(
       [...live].sort(),
-      'the disable allow-list must equal the union of ALL SIX verticals\' roster names',
-    ).toEqual([...SEARCH_ENGINE_NAMES].sort());
+      'the disable allow-list must equal the union of ALL SIX verticals\' roster names, plus non-pool Kagi',
+    ).toEqual([...SEARCH_ENGINE_NAMES].filter((name) => name !== 'kagi').sort());
+    expect(SEARCH_ENGINE_NAMES).toContain('kagi');
   });
 });
 

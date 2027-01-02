@@ -26,6 +26,9 @@ export interface MergeOptions {
   /** fork: the caller's engine and domain filters: articles they ask for keep
    * their rank. */
   asked?: Pick<SearchInput, 'search_engines' | 'include_domains'>;
+  /** fork: canonical keys of first-list rows that go below the rest unless the
+   * second list has them too. */
+  weakKeys?: ReadonlySet<string>;
 }
 
 export interface MergeOutcome {
@@ -115,11 +118,19 @@ export function mergeResults(
       ? options.maxResults
       : ordered.length;
   const fromCore = new Set(coreKeys);
-  const results = demoteOtherLanguages(
+  const ranked = demoteOtherLanguages(
     options.queries ?? [],
     ordered,
     options.language,
     (r) => options.queries !== undefined && !fromCore.has(canonicalResultUrl(r.url).key),
+  );
+  const isWeak = (r: SearchResultItem): boolean => {
+    const { key } = canonicalResultUrl(r.url);
+    return options.weakKeys?.has(key) === true && !inSidecar.has(key);
+  };
+  const results = (options.weakKeys?.size
+    ? [...ranked.filter((r) => !isWeak(r)), ...ranked.filter(isWeak)]
+    : ranked
   ).slice(0, cap);
 
   const enginesSet = new Set<string>([
