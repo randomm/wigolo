@@ -20,7 +20,7 @@
  * but the saturation/lightness filter below recovers most of the
  * downstream signal for brand palette use.
  */
-import sharp from 'sharp';
+import sharp, { type OutputInfo } from 'sharp';
 import { createLogger } from '../logger.js';
 
 const log = createLogger('extract');
@@ -306,7 +306,7 @@ export async function extractPaletteFromBuffer(
     return null;
   }
 
-  let raw: { data: Buffer; info: sharp.OutputInfo };
+  let raw: { data: Buffer; info: OutputInfo };
   try {
     raw = await sharp(buffer, {
       failOn: 'none',
