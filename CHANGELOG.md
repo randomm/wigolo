@@ -30,6 +30,7 @@
 - **fork** Cache size and exact-domain counts no longer read every page body or scan the whole table; they use indexed row counts and normalized URL ranges.
 - **fork** Bot-block responses are treated as failed reads by search enrichment, agent and research: their text is not returned as page content or cached.
 - **fork** Refreshing a cached page now updates its row in place, so old words disappear from full-text search and the FTS index stays consistent.
+- **fork** Dependencies with known security advisories are updated, among them the MCP SDK, `undici`, `hono`, `ws`, `zod`, `sharp` and `defuddle`. What `npm audit` still lists is in code wigolo does not run on untrusted data.
 - **fork** Pages on Wikipedia and the other Wikimedia sites load again over plain HTTP. Wikimedia answers an automated client that uses a browser's name with a 429, so `wigolo` now says who it is there. A user agent you set yourself still wins.
 - **fork** Links without a host (`http:///url?…`), which the aggregator sometimes returns for Google, are left out of the results. Nothing can open them.
 - **fork** `find_similar` uses the words of the address when the page refuses the fetch. Before, a refused fetch and a failed one both left it without any search terms.
