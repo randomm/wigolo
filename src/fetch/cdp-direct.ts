@@ -4,7 +4,7 @@ import { stealthLaunchArgs } from './stealth.js';
 import { discoverSessions } from './cdp-client.js';
 import { launchInstalledChrome, type InstalledChrome, type LaunchOptions, type LaunchResult } from './installed-chrome.js';
 import { classifyChallenge } from './challenge-classify.js';
-import { guardFetchUrl, guardResolvedHost, type LookupAll } from '../watch/ssrf.js';
+import { guardFetchUrl, guardResolvedHost, namesLoopback, type LookupAll } from '../watch/ssrf.js'; // fork: loopback
 import type { ChallengeClass, RawFetchResult } from '../types.js';
 
 const log = createLogger('fetch');
@@ -665,8 +665,10 @@ function isHttpUrl(value: string): boolean {
  * by it. `http://169.254.169.254/` is exactly the shape a rebind lands on, so it
  * gets the literal guard here plus the resolved check for hostnames.
  */
-async function landingGuardOk(url: string, lookup?: LookupAll): Promise<boolean> {
-  const literal = guardFetchUrl(url, 'cdp-direct redirect target');
+async function landingGuardOk(url: string, lookup: LookupAll | undefined, askedUrl: string): Promise<boolean> {
+  // fork: loopback is a valid landing only when the caller asked for loopback.
+  const refuseLoopback = !namesLoopback(askedUrl);
+  const literal = guardFetchUrl(url, 'cdp-direct redirect target', { refuseLoopback });
   if (!literal.ok) return false;
   let host: string;
   try {
@@ -676,11 +678,12 @@ async function landingGuardOk(url: string, lookup?: LookupAll): Promise<boolean>
   }
   if (isIpLiteralHost(host)) return true; // already vetted by guardFetchUrl above
   const allowPrivate = getConfig().fetchAllowPrivate;
-  const resolved = await guardResolvedHost(host, 'cdp-direct redirect target', { allowPrivate, lookup });
+  const resolved = await guardResolvedHost(host, 'cdp-direct redirect target', { allowPrivate, lookup, refuseLoopback });
   return resolved.ok;
 }
 
 async function resolvedNavigateGuardOk(url: string, lookup?: LookupAll): Promise<boolean> {
+  // fork: url is the caller's own URL here, so loopback is allowed only when it names loopback.
   let host: string;
   try {
     host = new URL(url).hostname;
@@ -690,7 +693,7 @@ async function resolvedNavigateGuardOk(url: string, lookup?: LookupAll): Promise
   }
   if (isIpLiteralHost(host)) return true;
   const allowPrivate = getConfig().fetchAllowPrivate;
-  const resolved = await guardResolvedHost(host, 'cdp-direct target URL', { allowPrivate, lookup });
+  const resolved = await guardResolvedHost(host, 'cdp-direct target URL', { allowPrivate, lookup, refuseLoopback: !namesLoopback(url) });
   return resolved.ok;
 }
 
@@ -869,7 +872,7 @@ export async function cdpDirectFetch(
     // fail the fetch on an unreadable value.
     const landed = (await handle.getLocationHref?.()) ?? '';
     const finalUrl = isHttpUrl(landed) ? landed : url;
-    if (finalUrl !== url && !(await landingGuardOk(finalUrl, opts.lookup))) {
+    if (finalUrl !== url && !(await landingGuardOk(finalUrl, opts.lookup, url))) {
       log.warn('cdp-direct: page redirected to a blocked address, refusing to return its content', {
         url,
         finalUrl,

@@ -7,7 +7,7 @@ import { getConfig } from '../config.js'; // fork: egress-proxy-ssrf
 import { sanitizedChildEnv } from '../util/child-env.js'; // fork: egress-proxy-ssrf
 import { egressBrowserLaunchHardening, egressDelegationRequested, egressMode, egressMisconfiguredMessage, squidErrorRefusal } from './egress-proxy.js'; // fork: egress-proxy-ssrf
 import { playwrightProxyOption } from './proxy-credentials.js'; // fork: egress-proxy-ssrf
-import { guardFetchUrl, guardResolvedHost } from '../watch/ssrf.js';
+import { installBrowserRouteGuard, browserTargetRefusal, assertRedirectChain, configuredProxyAuth, type BrowserGuard } from './browser-route-guard.js'; // fork: per-request policy
 import { settlePage, POST_GOTO_CAP_MS } from './settle.js';
 import type { ContentCompleteness } from '../types.js';
 import { BrowserLaunchError, PLAYWRIGHT_NOT_INSTALLED } from './machine-failure.js';
@@ -102,15 +102,9 @@ export async function fetchWithPlaywright(url: string, opts: { timeoutMs?: numbe
 // fork: the browser resolves names and follows redirects by itself, so check the
 // address before navigating and again where the page ended up. In delegated mode
 // the proxy does the name check. Check-only: it does not close DNS rebinding.
-async function assertAllowedTarget(target: string, label: string): Promise<void> {
-  const allowPrivate = getConfig().fetchAllowPrivate;
-  const literal = guardFetchUrl(target, label, { allowPrivate });
-  if (!literal.ok) throw new Error(`${literal.reason}. ${literal.hint}`);
-  if (egressMode().kind === 'delegated') return;
-  const host = literal.url.hostname;
-  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes(':')) return;
-  const resolved = await guardResolvedHost(host, label, { allowPrivate });
-  if (!resolved.ok) throw new Error(`${resolved.reason}. ${resolved.hint}`);
+async function assertAllowedTarget(target: string, label: string, askedUrl: string): Promise<void> {
+  const refusal = await browserTargetRefusal(target, label, askedUrl, true);
+  if (refusal) throw new Error(refusal);
 }
 
 async function fetchPage(url: string, opts: { timeoutMs?: number; signal?: AbortSignal }): Promise<{ html: string; text: string; completeness: ContentCompleteness }> {
@@ -119,6 +113,7 @@ async function fetchPage(url: string, opts: { timeoutMs?: number; signal?: Abort
 
   const { context } = await getDaemonBrowser();
   const page = await context.newPage();
+  let routeGuard: BrowserGuard | null = null; // fork: disposed in finally
 
   // When the caller's signal fires, close THIS page so the in-flight
   // navigation is cancelled. The shared daemon context is never closed here.
@@ -128,7 +123,9 @@ async function fetchPage(url: string, opts: { timeoutMs?: number; signal?: Abort
   try {
     // The signal may have fired while the page was opening: its listener above came too late.
     if (opts.signal?.aborted) throw opts.signal.reason;
-    await Promise.race([assertAllowedTarget(url, 'target url'), abortRejection(opts.signal)]);
+    // fork: per-request policy for every navigation hop and subresource (browser-route-guard.ts).
+    routeGuard = await installBrowserRouteGuard(page, url, undefined, configuredProxyAuth());
+    await Promise.race([assertAllowedTarget(url, 'target url', url), abortRejection(opts.signal)]);
     const overall = opts.timeoutMs ?? 30000;
     // Race the navigation against the caller's abort signal.
     // abortRejection never settles when no signal is given (safe loser in race).
@@ -136,6 +133,8 @@ async function fetchPage(url: string, opts: { timeoutMs?: number; signal?: Abort
       page.goto(url, { waitUntil: 'load', timeout: overall }),
       abortRejection(opts.signal),
     ]);
+    // fork: without CDP the guard cannot see redirect hops, so check the chain from the response.
+    if (response && routeGuard?.mode !== 'cdp' && typeof response.request === 'function') await assertRedirectChain(response, url);
     // fork: egress-proxy-ssrf — squid's error page for an http:// navigation is a refusal, never content.
     if (response && egressDelegationRequested()) { // fork: egress-proxy-ssrf
       const refused = squidErrorRefusal(response.url(), response.status(), response.headers()['x-squid-error']); // fork: egress-proxy-ssrf
@@ -151,11 +150,12 @@ async function fetchPage(url: string, opts: { timeoutMs?: number; signal?: Abort
     const text = await page.evaluate(() => document.body?.innerText ?? '');
     // After the capture, so a script cannot navigate between the check and the read.
     const landed = page.url();
-    if (landed !== url) await assertAllowedTarget(landed, 'redirect target');
+    if (landed !== url) await assertAllowedTarget(landed, 'redirect target', url);
     return { html, text, completeness: settle.completeness };
   } finally {
     opts.signal?.removeEventListener('abort', onAbort);
     // Close the page; tolerate already-closed (double-close is safe).
+    await routeGuard?.dispose();
     await page.close().catch(() => {});
   }
 }

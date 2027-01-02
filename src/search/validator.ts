@@ -1,7 +1,7 @@
 import { getConfig } from '../config.js';
 import type { Dispatcher } from 'undici';
 import { createLogger } from '../logger.js';
-import { guardFetchUrl, guardResolvedHost } from '../watch/ssrf.js';
+import { guardFetchUrl, guardResolvedHost, namesLoopback } from '../watch/ssrf.js'; // fork: loopback
 import { createPinnedAgent } from '../fetch/pinned-dispatcher.js';
 import { egressFetchInit, egressMode, proxyRefusal } from '../fetch/egress-proxy.js'; // fork: search links must use fetch-tier egress policy
 
@@ -28,7 +28,8 @@ async function followLink(
 
   const signal = AbortSignal.timeout(timeoutMs);
   let current = url;
-  if (!guardFetchUrl(current, 'target url', { allowPrivate }).ok) return false;
+  const refuseLoopback = !namesLoopback(url); // fork: loopback only when the probed URL names it
+  if (!guardFetchUrl(current, 'target url', { allowPrivate, refuseLoopback }).ok) return false;
   const seen = new Set<string>();
 
   for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop++) {
@@ -42,7 +43,7 @@ async function followLink(
       const rhost = new URL(current).hostname;
       const isIpLiteral = /^\d{1,3}(\.\d{1,3}){3}$/.test(rhost) || rhost.includes(':');
       if (!isIpLiteral) {
-        const resolved = await guardResolvedHost(rhost, 'target url', { allowPrivate });
+        const resolved = await guardResolvedHost(rhost, 'target url', { allowPrivate, refuseLoopback });
         if (!resolved.ok || !resolved.addresses?.length) return false;
         // Connect to the checked address; a second lookup could answer differently.
         pinned = createPinnedAgent(rhost, resolved.addresses);
@@ -66,7 +67,7 @@ async function followLink(
       if (!location) return response.status < 400;
       try { await response.arrayBuffer(); } catch { /* drain */ }
       current = new URL(location, current).toString();
-      if (!guardFetchUrl(current, 'redirect location', { allowPrivate }).ok) return false;
+      if (!guardFetchUrl(current, 'redirect location', { allowPrivate, refuseLoopback }).ok) return false;
       continue;
     }
     return response.status < 400;

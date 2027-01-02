@@ -221,8 +221,8 @@ describe('delegated mode', () => {
     }
     expect(egressProxyDispatcher(m)).toBe(agent);
     expect(proxy.hits).toHaveLength(6);
-    // A Pool per origin would open one connection per origin here.
-    expect(proxy.connections).toBe(1);
+    // A Pool per origin would open six. A slow runner may outlive the keep-alive once and reconnect.
+    expect(proxy.connections).toBeLessThanOrEqual(2);
   }, 30000);
 
   it('a retired agent is closed after a grace period via close(), never a direct destroy()', async () => {

@@ -2,11 +2,11 @@ import { getConfig } from '../config.js';
 import { createLogger } from '../logger.js';
 import { anySignal } from '../util/abort.js';
 import { shutdownSignal } from '../util/shutdown.js';
-import { guardFetchUrl, guardResolvedHost } from '../watch/ssrf.js';
+import { guardFetchUrl, guardResolvedHost, namesLoopback } from '../watch/ssrf.js'; // fork: loopback
 import { createPinnedAgent } from './pinned-dispatcher.js';
 import { shouldProxyHop } from './proxy-dispatcher.js';
 import { readCapped } from './read-capped.js';
-import { shouldStripCredentialsOnRedirect, stripCredentialHeaders } from './redirect-headers.js';
+import { headersForHop, shouldStripCredentialsOnRedirect, stripCredentialHeaders } from './redirect-headers.js'; // fork: caller headers per origin
 import { egressMode, egressMisconfiguredMessage, egressProxyDispatcher, proxyRefusal } from './egress-proxy.js'; // fork: egress-proxy-ssrf
 import type { Dispatcher } from 'undici';
 
@@ -183,6 +183,8 @@ async function fetchWithRedirects(
 ): Promise<HttpFetchResult> {
   const visited = new Set<string>();
   let currentUrl = originalUrl;
+  // fork: loopback is reachable only when the URL the caller asked for names it.
+  const refuseLoopback = !namesLoopback(originalUrl);
   let redirectCount = 0;
   // Once a redirect strips credentials, later hops reuse this filtered set.
   let hopHeaders: Record<string, string> = { ...options.headers };
@@ -233,6 +235,7 @@ async function fetchWithRedirects(
       if (!isIpLiteral) {
         const resolved = await guardResolvedHost(rhost, 'target url', {
           allowPrivate,
+          refuseLoopback, // fork: loopback
         });
         if (!resolved.ok) {
           throw new HttpFetchError(resolved.reason, false);
@@ -386,12 +389,13 @@ async function fetchWithRedirects(
       if (shouldStripCredentialsOnRedirect(currentUrl, nextUrl)) {
         hopHeaders = stripCredentialHeaders(hopHeaders) ?? {};
       }
+      hopHeaders = headersForHop(originalUrl, nextUrl, hopHeaders) ?? {}; // fork: caller headers stay on the asked origin
       currentUrl = nextUrl;
 
       // SSRF re-guard on EVERY resolved redirect target — a public URL must
       // not be able to 302 the fetch onto a private/LAN host or a cloud
       // metadata endpoint. Same policy the input URL was guarded under.
-      const redirectGuard = guardFetchUrl(currentUrl, 'redirect location', { allowPrivate });
+      const redirectGuard = guardFetchUrl(currentUrl, 'redirect location', { allowPrivate, refuseLoopback }); // fork: loopback
       if (!redirectGuard.ok) {
         throw new HttpFetchError(
           `Redirect blocked: ${redirectGuard.reason}. ${redirectGuard.hint}`,

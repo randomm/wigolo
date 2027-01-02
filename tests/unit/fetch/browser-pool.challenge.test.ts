@@ -68,9 +68,15 @@ vi.mock('playwright', () => {
       Promise.resolve(state.cdpEngaged ? state.cookies : []),
     ),
     newCDPSession: vi.fn().mockImplementation(() => {
-      state.cdpEngaged = true;
+      // fork: the request guard opens its own session and only sends Fetch.* commands; the ladder's
+      // trusted gestures are the engagement this mock is meant to detect.
       return Promise.resolve({
-        send: vi.fn().mockResolvedValue(undefined),
+        send: vi.fn().mockImplementation((method: string) => {
+          if (!method.startsWith('Fetch.')) state.cdpEngaged = true;
+          return Promise.resolve(undefined);
+        }),
+        on: vi.fn(),
+        off: vi.fn(),
         detach: vi.fn().mockResolvedValue(undefined),
       });
     }),

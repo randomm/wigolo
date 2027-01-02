@@ -27,6 +27,8 @@
 - **fork** Searches still running when `research` reaches its time limit are cancelled, and the last-resort browser search no longer runs past the search deadline.
 
 ### Fixed
+- **fork** Fetches no longer reach loopback through a public page: a redirect to `127.0.0.1` or `localhost`, or a name that resolves to loopback, is refused unless the URL you asked for names loopback, in every fetch tier and in search link checks. Browser pages also refuse private and metadata addresses per request, including subresources.
+- **fork** Caller headers such as `Authorization`, `Cookie` or a custom `X-` header go only to the origin you asked for: they are no longer sent to other hosts or after a cross-origin redirect, and the palette image fetch checks and pins the resolved address of each hop. Browser downloads above the response size limit are refused instead of read into memory.
 - **fork** Cache size and exact-domain counts no longer read every page body or scan the whole table; they use indexed row counts and normalized URL ranges.
 - **fork** Bot-block responses are treated as failed reads by search enrichment, agent and research: their text is not returned as page content or cached.
 - **fork** Refreshing a cached page now updates its row in place, so old words disappear from full-text search and the FTS index stays consistent.
