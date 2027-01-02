@@ -159,6 +159,11 @@ describe('formatKagiDoctorLine', () => {
     expect(line).not.toContain('secret-kagi-value');
   });
 
+  it('says off when a limit is 0 or the engine is disabled', () => {
+    expect(formatKagiDoctorLine({ ...cfg, kagiDailyBudgetUsd: 0 })).toMatch(/kagi: off/);
+    expect(formatKagiDoctorLine({ ...cfg, searchDisabledEngines: new Set(['kagi']) })).toMatch(/kagi: off/);
+  });
+
   it('shows monthly and daily spending when a key is configured', () => {
     const line = formatKagiDoctorLine(cfg, {
       todayMicroUsd: 12_000,

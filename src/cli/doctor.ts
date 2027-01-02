@@ -318,10 +318,13 @@ export function formatKagiDoctorLine(
     kagiApiKey: string | null;
     kagiDailyBudgetUsd: number;
     kagiMonthlyBudgetUsd: number;
+    searchDisabledEngines?: ReadonlySet<string>;
   },
   usage?: PaidUsage,
 ): string {
   if (!cfg.kagiApiKey) return '  kagi: inactive (set WIGOLO_KAGI_API_KEY)';
+  if (!(cfg.kagiDailyBudgetUsd > 0) || !(cfg.kagiMonthlyBudgetUsd > 0)) return '  kagi: off (a spending limit is 0)';
+  if (cfg.searchDisabledEngines?.has('kagi')) return '  kagi: off (WIGOLO_DISABLE_ENGINES)';
   if (!usage) return '  kagi: active (spending usage unavailable)';
   const monthUsd = (usage.monthMicroUsd / 1_000_000).toFixed(2);
   const todayUsd = (usage.todayMicroUsd / 1_000_000).toFixed(2);

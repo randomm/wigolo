@@ -18,7 +18,9 @@ Kagi is not in any pool. The `hybrid` search provider asks it last, when a key i
 - a domain filter with fewer than two results;
 - a fallback signal fired, and fewer than three results (or fewer than the caller asked for) match the words of the query.
 
-It is not asked for a cache-only search, nor when the caller named engines and `kagi` is not one of them.
+It is not asked for a cache-only search, an image search, or when the caller named engines and `kagi` is not one of them. A caller who names `kagi` always gets it, inside the spending limits; the free engines run first then too.
+
+Free results that match the query keep their place beside Kagi's. The ones that do not match go last.
 
 One search call sends at most one request to Kagi, whatever number of query variants it has.
 
@@ -41,4 +43,4 @@ Kagi results are kept in memory for at most 60 seconds, so that a repeated searc
 
 - Without a key nothing changes.
 - A weak search takes longer: Kagi is asked after the sidecar, not beside it.
-- `core` and `searxng` search modes do not use Kagi.
+- `core` and `searxng` search modes do not use Kagi. Neither does `research`, which asks the engines directly.

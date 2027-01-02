@@ -35,6 +35,8 @@ export interface SearchContext {
   /** Core search skips its last-resort browser lane: the caller has its own
    * fallback ready. */
   skipLastResort?: boolean;
+  /** fork: paid fallback answers must not enter or reuse the search cache. */
+  noResultCache?: boolean;
   /** fork: filled by the fallback provider with each engine call that failed. */
   engineFailures?: Array<{ engine: string; message: string }>;
 }
@@ -76,10 +78,12 @@ export function getSearchProvider(): Promise<SearchProvider> {
   } else if (which === 'hybrid') {
     cached = (async () => {
       try {
-        const [coreMod, sxMod, hybridMod] = await Promise.all([
+        const [coreMod, sxMod, hybridMod, kagiMod] = await Promise.all([
           import('../search/core/core-provider.js'),
           import('../search/legacy/searxng-provider.js'),
           import('../search/hybrid/router.js'),
+          // fork: Kagi is wired only into the hybrid provider, never into a pool.
+          import('../search/engines/kagi.js'),
         ]);
         // D1: in hybrid mode the fallback tier runs only when the sidecar can
         // actually serve (external URL or an installed, ready process). When it
@@ -91,6 +95,8 @@ export function getSearchProvider(): Promise<SearchProvider> {
           new coreMod.CoreSearchProvider(),
           new sxMod.LegacySearxngProvider(),
           available,
+          // fork: the paid engine is a last step, gated by its key and budgets.
+          { engine: new kagiMod.KagiEngine(), ready: kagiMod.kagiReady },
         );
       } catch (err) {
         cached = null;
