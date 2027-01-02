@@ -299,6 +299,19 @@ export const MIGRATIONS: Migration[] = [
       db.exec('ALTER TABLE url_cache ADD COLUMN fork_raw_bodies INTEGER');
     },
   },
+  // fork: persistent pre-request spending ledger for paid search engines.
+  {
+    name: 'fork-002-paid-usage',
+    sql: `
+CREATE TABLE IF NOT EXISTS fork_paid_usage (
+  engine TEXT NOT NULL,
+  day TEXT NOT NULL,
+  requests INTEGER NOT NULL DEFAULT 0,
+  cost_microusd INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY(engine, day)
+);
+`,
+  },
 ];
 
 function isReadOnlyError(err: unknown): boolean {

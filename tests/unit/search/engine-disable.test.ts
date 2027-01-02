@@ -630,7 +630,8 @@ describe('WIGOLO_DISABLE_ENGINES (QS-4)', () => {
     ];
     expect(
       [...live].sort(),
-      'the disable allow-list must equal the union of all six verticals\' roster names',
-    ).toEqual([...SEARCH_ENGINE_NAMES].sort());
+      'the disable allow-list must equal the union of all six verticals\' roster names, plus the non-pool Kagi fallback',
+    ).toEqual([...SEARCH_ENGINE_NAMES].filter((name) => name !== 'kagi').sort());
+    expect(SEARCH_ENGINE_NAMES).toContain('kagi');
   });
 });

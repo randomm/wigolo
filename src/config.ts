@@ -119,6 +119,10 @@ export interface Config {
   validateLinks: boolean;
   respectRobotsTxt: boolean;
   braveApiKey: string | null;
+  // fork: paid last-resort Kagi credentials and UTC spending limits.
+  kagiApiKey: string | null;
+  kagiDailyBudgetUsd: number;
+  kagiMonthlyBudgetUsd: number;
   /** Your own Marginalia API key, sent instead of the shared rate-limited
    * `public` key when the opt-in marginalia engine is selected. */
   marginaliaApiKey: string | null;
@@ -463,6 +467,19 @@ function envFloat(
   return fallback;
 }
 
+// fork: budgets allow zero (off), but reject negative and partially numeric input.
+function envNonNegativeFloat(
+  key: string,
+  fallback: number,
+  settings: Record<string, unknown>,
+  settingsKey?: string,
+): number {
+  const raw = process.env[key] !== undefined ? process.env[key] : settings[settingsKey ?? key];
+  if (raw === undefined || raw === null || String(raw).trim() === '') return fallback;
+  const parsed = typeof raw === 'number' ? raw : Number(String(raw).trim());
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
+}
+
 function clamp01(n: number): number {
   return Math.max(0, Math.min(1, n));
 }
@@ -637,6 +654,7 @@ export function redditApiConfigured(cfg: Config = getConfig()): boolean {
  * Engine names an operator may name in the disable list — the engines the six
  * vertical roster builders can put into their pools
  * (`src/search/core/verticals/`: general, news, code, images, docs, papers),
+ * plus fork-only last-resort engines that are deliberately not in a pool,
  * matched on each engine class's registered `name` (no aliases). Key-gated
  * engines (`brave`, `brave-image`, `rss-feed`, `github-code`) join their roster
  * only when configured (API key / token / feeds) but are disable-able when they
@@ -648,6 +666,8 @@ export const SEARCH_ENGINE_NAMES: readonly string[] = [
   'duckduckgo',
   'wikipedia',
   'brave',
+  // fork: recognized for WIGOLO_DISABLE_ENGINES, but never added to a pool.
+  'kagi',
   'mojeek',
   'marginalia',
   'mwmbl',
@@ -862,6 +882,10 @@ export function getConfig(): Config {
     validateLinks: envBool('VALIDATE_LINKS', true, settings, 'validateLinks'),
     respectRobotsTxt: envBool('RESPECT_ROBOTS_TXT', true, settings, 'respectRobotsTxt'),
     braveApiKey: envStr('BRAVE_API_KEY', null, settings, 'braveApiKey'),
+    // fork: Kagi is opt-in and its credential is never persisted.
+    kagiApiKey: envStr('WIGOLO_KAGI_API_KEY', null, settings, 'kagiApiKey')?.trim() || null,
+    kagiDailyBudgetUsd: envNonNegativeFloat('WIGOLO_KAGI_DAILY_BUDGET_USD', 2, settings, 'kagiDailyBudgetUsd'),
+    kagiMonthlyBudgetUsd: envNonNegativeFloat('WIGOLO_KAGI_MONTHLY_BUDGET_USD', 10, settings, 'kagiMonthlyBudgetUsd'),
     marginaliaApiKey: envStr('WIGOLO_MARGINALIA_API_KEY', null, settings, 'marginaliaApiKey'),
     searchDisabledEngines: parseDisabledEngines(resolveDisabledEnginesRaw(settings)),
     githubToken: envStr('WIGOLO_GITHUB_TOKEN', null, settings, 'githubToken'),

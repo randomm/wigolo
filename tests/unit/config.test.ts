@@ -47,6 +47,37 @@ describe('config', () => {
     expect(config.respectRobotsTxt).toBe(true);
   });
 
+  it('resolves Kagi settings with safe defaults and numeric validation', () => {
+    delete process.env.WIGOLO_KAGI_API_KEY;
+    delete process.env.WIGOLO_KAGI_DAILY_BUDGET_USD;
+    delete process.env.WIGOLO_KAGI_MONTHLY_BUDGET_USD;
+    resetConfig();
+    expect(getConfig()).toMatchObject({
+      kagiApiKey: null,
+      kagiDailyBudgetUsd: 2,
+      kagiMonthlyBudgetUsd: 10,
+    });
+
+    process.env.WIGOLO_KAGI_API_KEY = '  kagi-secret  ';
+    process.env.WIGOLO_KAGI_DAILY_BUDGET_USD = '0';
+    process.env.WIGOLO_KAGI_MONTHLY_BUDGET_USD = '2.5';
+    resetConfig();
+    expect(getConfig()).toMatchObject({
+      kagiApiKey: 'kagi-secret',
+      kagiDailyBudgetUsd: 0,
+      kagiMonthlyBudgetUsd: 2.5,
+    });
+
+    for (const value of ['-1', 'not-a-number', '2junk']) {
+      process.env.WIGOLO_KAGI_DAILY_BUDGET_USD = value;
+      resetConfig();
+      expect(getConfig().kagiDailyBudgetUsd).toBe(2);
+    }
+    process.env.WIGOLO_KAGI_API_KEY = '   ';
+    resetConfig();
+    expect(getConfig().kagiApiKey).toBeNull();
+  });
+
   it('reads WIGOLO_SEARXNG_URL, preferring it over the legacy SEARXNG_URL', () => {
     // WHY: every user-facing hint says WIGOLO_SEARXNG_URL; config used to read
     // only SEARXNG_URL, so following the hint silently did nothing (#645).
