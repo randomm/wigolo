@@ -31,6 +31,7 @@ import type {
 } from '../types.js';
 import type { SmartRouter } from '../fetch/router.js';
 import { throwIfStageError } from '../fetch/error-describe.js';
+import { detectBlockedPage } from '../fetch/blocked-page.js'; // fork: reject bot-block bodies
 
 const log = createLogger('research');
 
@@ -471,6 +472,11 @@ async function fetchSources(
         }),
       ]).finally(() => clearTimeout(timer));
       throwIfStageError(raw); // fork
+      // fork: a bot-block body follows the same failed-read path as a stage error.
+      const blocked = detectBlockedPage(raw.statusCode, raw.html, raw.headers, {
+        statusUnknown: raw.statusUnknown,
+      });
+      if (blocked) throw new Error(`blocked page: ${blocked.reason}`);
 
       const extractor = await getExtractProvider();
       const extraction = await extractor.extract(raw.html, raw.finalUrl, {

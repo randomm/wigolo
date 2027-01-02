@@ -16,6 +16,7 @@ import { resetBreakers } from '../search/core/engine-base.js';
 import { listEngineRecords } from '../search/core/engine-ledger.js';
 import { resolveApiToken } from './rest/auth.js';
 import type { RestRouter } from './rest/router.js';
+import { startCacheAgeCleanup } from '../cache/age-cleanup.js'; // fork: serve/daemon-only age cleanup
 
 const log = createLogger('server');
 
@@ -97,6 +98,7 @@ export class DaemonHttpServer {
   private readonly allowedOrigins: Set<string>;
   private restRouter: RestRouter | null = null;
   private restRouterPromise: Promise<RestRouter> | null = null;
+  private stopCacheAgeCleanup: (() => void) | null = null; // fork: daemon timer shutdown
 
   constructor(options: DaemonOptions) {
     this.port = options.port;
@@ -184,6 +186,8 @@ export class DaemonHttpServer {
 
     try {
       this.subsystems = await initSubsystems();
+      // fork: one-shot CLI commands never call this daemon startup path.
+      this.stopCacheAgeCleanup = startCacheAgeCleanup();
     } catch (err) {
       log.error('Failed to initialize subsystems', { error: String(err) });
       throw err;
@@ -552,6 +556,10 @@ export class DaemonHttpServer {
       }
     }
     this.sseSessions.clear();
+
+    // fork: stop the unref'd cleanup timer before closing the database.
+    this.stopCacheAgeCleanup?.();
+    this.stopCacheAgeCleanup = null;
 
     if (this.subsystems) {
       try {
