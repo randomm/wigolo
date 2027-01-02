@@ -13,6 +13,7 @@ import type { AgentPlan } from './planner.js';
 import type { AgentSource, AgentStep, SearchEngine, RawSearchResult, RawFetchResult } from '../types.js';
 import type { SmartRouter } from '../fetch/router.js';
 import { throwIfStageError } from '../fetch/error-describe.js';
+import { detectBlockedPage } from '../fetch/blocked-page.js'; // fork: reject bot-block bodies
 
 const log = createLogger('agent');
 
@@ -387,6 +388,11 @@ async function fetchPages(
 
       const raw = await fetchWithTimeout(router, url, fetchTimeout);
       throwIfStageError(raw); // fork
+      // fork: use the existing fetch-failure path for a bot-block body.
+      const blocked = detectBlockedPage(raw.statusCode, raw.html, raw.headers, {
+        statusUnknown: raw.statusUnknown,
+      });
+      if (blocked) throw new Error(`blocked page: ${blocked.reason}`);
 
       const extractor = await getExtractProvider();
       const extraction = await extractor.extract(raw.html, raw.finalUrl, {

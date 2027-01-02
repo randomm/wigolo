@@ -867,6 +867,33 @@ describe('fetchContentForResults — narrow-set browser-render escalation', () =
   });
 });
 
+// fork: a raw response can be flagged even when the router did not return StageError.
+describe('fetchContentForResults — raw bot-block response', () => {
+  it('does not extract, cache, or return a challenge body', async () => {
+    const router = {
+      fetch: vi.fn(async (url: string) => ({
+        ...makeRaw(url),
+        headers: { 'cf-mitigated': 'challenge' },
+      })),
+    } as unknown as SmartRouter;
+    const results = [makeResult('https://blocked.example.com/page')];
+
+    await fetchContentForResults(results, router, {
+      contentMaxChars: 1000,
+      maxTotalChars: 10000,
+      fetchTimeoutMs: 5000,
+      totalDeadline: Date.now() + 60000,
+      forceRefresh: false,
+    });
+
+    expect(results[0].fetch_failed).toBe('blocked page: challenge');
+    expect(results[0].markdown_content).toBeUndefined();
+    expect(extractMock).not.toHaveBeenCalled();
+    const { cacheContent } = await import('../../../src/cache/store.js');
+    expect(cacheContent).not.toHaveBeenCalled();
+  });
+});
+
 describe('fetchContentForResults — router error result', () => {
   const ctx = () => ({
     contentMaxChars: 1000,
