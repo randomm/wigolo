@@ -10,6 +10,7 @@ import { truncateSmartly } from './truncate.js';
 import { createLogger } from '../logger.js';
 import { anySignal, timeoutSignal, abortRejection } from '../util/abort.js';
 import { isShuttingDown } from '../util/shutdown.js';
+import { detectBlockedPage } from '../fetch/blocked-page.js'; // fork: reject bot-block bodies
 
 const log = createLogger('search');
 
@@ -198,6 +199,11 @@ async function doFetchAndExtract(
   // The router reports a block (e.g. a bot check) as an error result, not a
   // page. Extracting it would record the block as an empty page that was read.
   if (isStageError(raw)) return { error: raw.error };
+  // fork: a block body is a failed read, not page content to cache or return.
+  const blocked = detectBlockedPage(raw.statusCode, raw.html, raw.headers, {
+    statusUnknown: raw.statusUnknown,
+  });
+  if (blocked) return { error: `blocked page: ${blocked.reason}` };
   const extractor = await getExtractProvider();
   const extraction = await extractor.extract(raw.html, raw.finalUrl, {
     maxChars: ctx.contentMaxChars,

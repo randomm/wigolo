@@ -9,7 +9,7 @@ import { isStageError, type SmartRouter } from '../fetch/router.js';
 import type { BackendStatus } from '../server/backend-status.js';
 import { extractKeyTerms, buildFTS5Query } from '../embedding/key-terms.js';
 import { reciprocalRankFusion, sortByRRFScore } from './rrf.js';
-import { searchCache, getCachedContent, normalizeUrl, getCacheStats } from '../cache/store.js';
+import { searchCache, getCachedContent, normalizeUrl, countCachedUrls } from '../cache/store.js'; // fork: cheap row count
 import { filterByDomains } from './filters.js';
 import { handleSearch } from '../tools/search.js';
 import { getExtractProvider } from '../providers/extract-provider.js';
@@ -332,7 +332,8 @@ async function checkEmbeddingAvailable(): Promise<boolean> {
 
 function safeCacheCount(): number {
   try {
-    return getCacheStats().total_urls;
+    // fork: do not sum markdown/raw HTML lengths on every request.
+    return countCachedUrls();
   } catch {
     return 0;
   }

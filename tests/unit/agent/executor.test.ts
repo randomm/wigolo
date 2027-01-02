@@ -248,4 +248,29 @@ describe('executeAgentPlan', () => {
     expect(result.sources.length).toBe(1);
     expect(result.sources[0].fetched).toBe(true);
   });
+
+  // fork: a flagged raw body is a failed read, not an agent source.
+  it('does not cache or return a bot-block body', async () => {
+    const plan: AgentPlan = { searches: [], urls: ['https://example.com/blocked'], notes: '', samplingUsed: false };
+    const router = {
+      fetch: vi.fn().mockResolvedValue({
+        url: 'https://example.com/blocked',
+        finalUrl: 'https://example.com/blocked',
+        html: '<html><body>challenge</body></html>',
+        contentType: 'text/html',
+        statusCode: 200,
+        method: 'http',
+        headers: { 'cf-mitigated': 'challenge' },
+      }),
+    } as unknown as SmartRouter;
+
+    const result = await executeAgentPlan(plan, [createStubEngine([])], router, { maxPages: 1, deadlineMs: Date.now() + 60000 });
+
+    expect(result.sources[0].fetched).toBe(false);
+    expect(result.sources[0].fetch_error).toBe('blocked page: challenge');
+    expect(result.sources[0].markdown_content).toBe('');
+    expect(extractMock).not.toHaveBeenCalled();
+    const { cacheContent } = await import('../../../src/cache/store.js');
+    expect(cacheContent).not.toHaveBeenCalled();
+  });
 });
