@@ -158,6 +158,9 @@ describe('HybridSearchProvider Kagi last step', () => {
     const provider = hybrid(weakCore({ results: [] }), sidecar(), { engine: paid.engine, ready: () => true });
     await provider.search({ query: 'next', category: 'images' }, context());
     await provider.search({ query: 'next', mode: 'cache' }, context());
+    await provider.search({ query: 'next', mode: 'fast' as never }, context());
+    await provider.search({ query: 'next', search_depth: 'ultra-fast' }, context());
+    await provider.search({ query: 'next', search_depth: 'ultra-fast', search_engines: ['kagi'] }, context());
     expect(paid.search).not.toHaveBeenCalled();
   });
 

@@ -7,6 +7,7 @@ import type {
   SearchOutput,
   SearchResultItem,
 } from '../../types.js';
+import { resolveMode } from '../../util/mode.js';
 import { normaliseEngineList } from '../../util/engine-list.js';
 import { lexicalAlignment } from '../core/lexical-alignment.js';
 import {
@@ -26,7 +27,7 @@ export function matchesQuery(input: SearchInput, row: SearchResultItem): boolean
 // fork: whether the free answer is weak enough to justify one paid request.
 export function paidStepReason(input: SearchInput, output: SearchOutput): string | null {
   // fork: cache-only calls must never trigger a paid request.
-  if (input.mode === 'cache') return null;
+  if (resolveMode(input.mode) === 'cache' || input.search_depth === 'ultra-fast') return null;
   // fork: Kagi answers with web pages, which are no use to an image search.
   if (input.category === 'images') return null;
   const engines = normaliseEngineList(input.search_engines);
