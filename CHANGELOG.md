@@ -4,6 +4,7 @@
 
 ### Added
 - **fork** Hybrid search can ask Kagi last when the free engines are weak, using `WIGOLO_KAGI_API_KEY`; daily and monthly spending limits (`WIGOLO_KAGI_DAILY_BUDGET_USD`, default 2 USD, and `WIGOLO_KAGI_MONTHLY_BUDGET_USD`, default 10 USD) cap requests at 0.012 USD each, with at most one request per search.
+- **fork** `WIGOLO_CACHE_MAX_AGE_DAYS` optionally removes old pages and long-expired search results in the serve/daemon process, including their vector entries, in small batches. The default `0` keeps today's no-age-deletion behavior; freed database space is reused rather than shrinking the file.
 - Enrichment cache reads: the search result-enrichment stage and research source gathering now serve eligible `url_cache` rows instead of re-fetching pages they already hold. Queries with temporal intent ("latest", dates, news-shaped) only accept rows inside `WIGOLO_ENRICH_TEMPORAL_MAX_AGE_MIN` (default 15; `0` disables); evergreen queries accept rows up to `CACHE_TTL_CONTENT` + `WIGOLO_ENRICH_EVERGREEN_STALE_GRACE_HOURS` (default 24) and flag them `content_stale` (plus `content_cached`/`content_cached_at` on every serve). Shell-labelled and blank rows are never served; `force_refresh: true` (also new on `research`) bypasses.
 - `WIGOLO_RERANK_API_FORMAT=cohere|tei` selects the remote reranker contract. `tei` speaks Text Embeddings Inference natively: `{query, texts}` in, a bare `[{index, score}]` array out, base URL at the TEI root (no `/v1`). Parsing is case-insensitive; an unknown value uses `cohere`.
 - **fork** `WIGOLO_EGRESS_PROXY_ENFORCES_SSRF=1` delegates SSRF enforcement to your egress proxy (`USE_PROXY` + `PROXY_URL`): every fetch-tier hop — HTTP, TLS-impersonation, PDF probe, loopback and IP literals included — goes through the proxy, `NO_PROXY` is ignored there, the daemon-launched browser starts through it, and a browser that would egress direct is refused instead of leaking. The proxy must deny private ranges; a misconfigured combination fails closed.
@@ -27,6 +28,12 @@
 - **fork** Searches still running when `research` reaches its time limit are cancelled, and the last-resort browser search no longer runs past the search deadline.
 
 ### Fixed
+- **fork** Fetches no longer reach loopback through a public page: a redirect to `127.0.0.1` or `localhost`, or a name that resolves to loopback, is refused unless the URL you asked for names loopback, in every fetch tier and in search link checks. Browser pages also refuse private and metadata addresses per request, including subresources.
+- **fork** Caller headers such as `Authorization`, `Cookie` or a custom `X-` header go only to the origin you asked for: they are no longer sent to other hosts or after a cross-origin redirect, and the palette image fetch checks and pins the resolved address of each hop. Browser downloads above the response size limit are refused instead of read into memory.
+- **fork** Cache size and exact-domain counts no longer read every page body or scan the whole table; they use indexed row counts and normalized URL ranges.
+- **fork** Bot-block responses are treated as failed reads by search enrichment, agent and research: their text is not returned as page content or cached.
+- **fork** Refreshing a cached page now updates its row in place, so old words disappear from full-text search and the FTS index stays consistent.
+- **fork** Dependencies with known security advisories are updated, among them the MCP SDK, `undici`, `hono`, `ws`, `zod`, `sharp` and `defuddle`. What `npm audit` still lists is in code wigolo does not run on untrusted data.
 - **fork** Pages on Wikipedia and the other Wikimedia sites load again over plain HTTP. Wikimedia answers an automated client that uses a browser's name with a 429, so `wigolo` now says who it is there. A user agent you set yourself still wins.
 - **fork** Links without a host (`http:///url?…`), which the aggregator sometimes returns for Google, are left out of the results. Nothing can open them.
 - **fork** `find_similar` uses the words of the address when the page refuses the fetch. Before, a refused fetch and a failed one both left it without any search terms.

@@ -228,6 +228,30 @@ describe('runResearchPipeline', () => {
     expect(result.sources.some((s) => s.fetch_error)).toBe(true);
   });
 
+  // fork: a raw challenge body follows the same failed-read path.
+  it('does not cache or cite a bot-block body as page content', async () => {
+    const engine = createStubEngine(defaultResults.slice(0, 1));
+    const router = {
+      fetch: vi.fn().mockImplementation((url: string) => Promise.resolve({
+        url,
+        finalUrl: url,
+        html: '<html><body>challenge</body></html>',
+        contentType: 'text/html',
+        statusCode: 200,
+        method: 'http',
+        headers: { 'cf-mitigated': 'challenge' },
+      })),
+    } as unknown as SmartRouter;
+    const input: ResearchInput = { question: 'Test blocked sources', depth: 'quick' };
+
+    const result = await runResearchPipeline(input, [engine], router);
+
+    expect(result.sources.some((s) => s.fetch_error === 'blocked page: challenge')).toBe(true);
+    expect(extractMock).not.toHaveBeenCalled();
+    const { cacheContent } = await import('../../../src/cache/store.js');
+    expect(cacheContent).not.toHaveBeenCalled();
+  });
+
   it('deduplicates results across sub-queries', async () => {
     const engine: SearchEngine = {
       name: 'dedup-stub',

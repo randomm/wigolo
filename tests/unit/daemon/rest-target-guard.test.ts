@@ -28,6 +28,13 @@ describe('guardServeTarget', () => {
     expect(r.ok).toBe(false);
   });
 
+  it.each(['http://localhost./', 'http://app.localhost/', 'http://localhost.localdomain/', 'http://[::ffff:127.0.0.1]/'])(
+    'non-loopback bind → %s refused',
+    (url) => {
+      expect(guardServeTarget(url, { bindIsLoopback: false }).ok).toBe(false);
+    },
+  );
+
   it('non-loopback bind + WIGOLO_SERVE_ALLOW_LOCAL_TARGETS=1 → loopback target allowed', () => {
     process.env.WIGOLO_SERVE_ALLOW_LOCAL_TARGETS = '1';
     const r = guardServeTarget('http://127.0.0.1:8080/', { bindIsLoopback: false });

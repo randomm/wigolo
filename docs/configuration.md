@@ -198,10 +198,13 @@ With `WIGOLO_LOCAL_LLM=auto` and a local model server running, you get synthesis
 | --- | --- | --- |
 | `CACHE_TTL_SEARCH` | `86400` (1 day) | Seconds a cached search result is served without re-querying. |
 | `CACHE_TTL_CONTENT` | `604800` (7 days) | Seconds a cached page is served without refetching. |
+| `WIGOLO_CACHE_MAX_AGE_DAYS` | `0` (never delete by age) | **fork** — in `wigolo serve`/daemon mode only, delete cached pages fetched more than this many days ago and search results that expired more than this many days ago. Matching vector entries are deleted too. Cleanup starts after five minutes, then runs hourly in small batches; one-off CLI commands do not run it. |
 | `WIGOLO_ENRICH_TEMPORAL_MAX_AGE_MIN` | `15` | Minutes. Freshness ceiling the temporal tier of the enrichment cache (search result enrichment + research source gathering) accepts for queries with temporal intent ("latest", dates, news-shaped). Rows older than this are refetched. `0` disables cache reads for temporal queries. |
 | `WIGOLO_ENRICH_EVERGREEN_STALE_GRACE_HOURS` | `24` | Hours beyond a cached page's `CACHE_TTL_CONTENT` expiry the evergreen tier still serves it, flagged `content_stale`. |
 
 Per-call `force_refresh: true` skips these and the tiers below and goes to the network. `wigolo cache clear` and `wigolo config --cleanup cache` manage the store; see [tools → cache](./tools.md#cache).
+
+With `WIGOLO_CACHE_MAX_AGE_DAYS` above `0`, the serve/daemon process removes only the old page and long-expired search rows described above, in batches of at most 100 rows per transaction and at most 3,000 deleted rows per run. It yields between batches and does not run `VACUUM`. The database file does not shrink by itself; SQLite reuses the freed space for later writes.
 
 ## Serve / daemon
 

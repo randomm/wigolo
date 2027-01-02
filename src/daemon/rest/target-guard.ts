@@ -1,4 +1,4 @@
-import { guardFetchUrl, SSRF_CODES, type SsrfResult } from '../../watch/ssrf.js';
+import { guardFetchUrl, namesLoopback, SSRF_CODES, type SsrfResult } from '../../watch/ssrf.js';
 import { getConfig } from '../../config.js';
 
 /**
@@ -25,13 +25,7 @@ export function guardServeTarget(
 
   // Non-loopback bind: refuse loopback / localhost literal targets.
   const host = base.url.hostname.toLowerCase();
-  const isLoopbackLiteral =
-    host === 'localhost' ||
-    host === 'localhost.localdomain' ||
-    /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host) ||
-    host === '::1' ||
-    host === '[::1]' ||
-    host === '0:0:0:0:0:0:0:1';
+  const isLoopbackLiteral = namesLoopback(raw); // fork: one rule for every spelling of a local name
 
   if (isLoopbackLiteral) {
     return {

@@ -69,6 +69,8 @@ export interface Config {
   dataDir: string;
   cacheTtlSearch: number;
   cacheTtlContent: number;
+  // fork: opt-in age-based deletion; 0 keeps every row.
+  cacheMaxAgeDays: number;
   fastStaleMaxHours: number;
   /** Freshness ceiling (minutes) the temporal tier of the enrichment cache
    *  accepts; consumed by search enrichment + research source gathering.
@@ -856,6 +858,7 @@ export function getConfig(): Config {
     dataDir,
     cacheTtlSearch: envInt('CACHE_TTL_SEARCH', 86400, settings, 'cacheTtlSearch'),
     cacheTtlContent: envInt('CACHE_TTL_CONTENT', 604800, settings, 'cacheTtlContent'),
+    cacheMaxAgeDays: envInt('WIGOLO_CACHE_MAX_AGE_DAYS', 0, settings, 'cacheMaxAgeDays'), // fork: serve/daemon cleanup
     fastStaleMaxHours: envInt('WIGOLO_FAST_STALE_MAX_HOURS', 24, settings, 'fastStaleMaxHours'),
     enrichTemporalMaxAgeMin: envInt('WIGOLO_ENRICH_TEMPORAL_MAX_AGE_MIN', 15, settings, 'enrichTemporalMaxAgeMin'),
     enrichEvergreenStaleGraceHours: envInt('WIGOLO_ENRICH_EVERGREEN_STALE_GRACE_HOURS', 24, settings, 'enrichEvergreenStaleGraceHours'),

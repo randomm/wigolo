@@ -49,7 +49,7 @@ import { BrowserAcquirer, BROWSER_INSTALLING_NOTE, BROWSER_UNAVAILABLE_ERROR } f
 import { BrowserLaunchError, BROWSER_ENGINE_UNAVAILABLE, PLAYWRIGHT_NOT_INSTALLED } from './machine-failure.js';
 import { anySignal } from '../util/abort.js';
 import { shutdownSignal, throwIfShuttingDown } from '../util/shutdown.js';
-import { guardFetchUrl, guardResolvedHost } from '../watch/ssrf.js';
+import { guardFetchUrl, guardResolvedHost, namesLoopback } from '../watch/ssrf.js'; // fork: loopback
 import { egressDelegationRequested, egressFetchInit, egressMode, isEgressPolicyError, proxyRefusal } from './egress-proxy.js'; // fork: egress-proxy-ssrf
 import {
   isRedditUrl,
@@ -327,6 +327,7 @@ export async function defaultPdfProbe(url: string, signal?: AbortSignal): Promis
   const timeout = AbortSignal.timeout(probeTimeoutMs);
   const combined = signal ? anySignal([signal, timeout]) : { signal: timeout, cleanup: () => {} };
   const allowPrivate = getConfig().fetchAllowPrivate;
+  const refuseLoopback = !namesLoopback(url); // fork: loopback only when the probed URL names it
   const maxHops = getConfig().maxRedirects;
 
   // Manual, SSRF-re-guarded redirect follower. `redirect:'follow'` would let a
@@ -358,7 +359,7 @@ export async function defaultPdfProbe(url: string, signal?: AbortSignal): Promis
         const rhost = new URL(current).hostname;
         const isIpLiteral = /^\d{1,3}(\.\d{1,3}){3}$/.test(rhost) || rhost.includes(':');
         if (!isIpLiteral) {
-          const resolved = await guardResolvedHost(rhost, 'target url', { allowPrivate });
+          const resolved = await guardResolvedHost(rhost, 'target url', { allowPrivate, refuseLoopback });
           if (!resolved.ok) return null;
         }
       }
@@ -372,7 +373,7 @@ export async function defaultPdfProbe(url: string, signal?: AbortSignal): Promis
         if (!loc) return resp;
         try { await resp.arrayBuffer(); } catch { /* drain */ }
         current = new URL(loc, current).toString();
-        if (!guardFetchUrl(current, 'redirect location', { allowPrivate }).ok) return null;
+        if (!guardFetchUrl(current, 'redirect location', { allowPrivate, refuseLoopback }).ok) return null;
         continue;
       }
       return resp;

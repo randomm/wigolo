@@ -113,24 +113,55 @@ export function cacheContent(
     const now = new Date();
     const expiresAt = new Date(now.getTime() + config.cacheTtlContent * 1000);
 
+    // fork: upsert instead of REPLACE so the update triggers remove old FTS terms.
+    // No conflict target is intentional: url and normalized_url are both UNIQUE.
     const stmt = db.prepare(`
-      INSERT OR REPLACE INTO url_cache (
+      INSERT INTO url_cache (
         url, normalized_url, title, markdown, raw_html,
         metadata, links, images, fetch_method, extractor_used,
         content_hash, fetched_at, expires_at, http_status,
         content_completeness_level, content_completeness_reason, content_completeness_settled_by,
-        fork_raw_bodies
+        fork_raw_bodies, updated_at
       )
       VALUES (
         @url, @normalizedUrl, @title, @markdown, @rawHtml,
         @metadata, @links, @images, @fetchMethod, @extractorUsed,
         @contentHash, @fetchedAt, @expiresAt, @httpStatus,
         @completenessLevel, @completenessReason, @completenessSettledBy,
-        1
+        1, @updatedAt
       )
+      ON CONFLICT DO UPDATE SET
+        url = excluded.url,
+        normalized_url = excluded.normalized_url,
+        title = excluded.title,
+        markdown = excluded.markdown,
+        raw_html = excluded.raw_html,
+        metadata = excluded.metadata,
+        links = excluded.links,
+        images = excluded.images,
+        fetch_method = excluded.fetch_method,
+        extractor_used = excluded.extractor_used,
+        content_hash = excluded.content_hash,
+        fetched_at = excluded.fetched_at,
+        expires_at = excluded.expires_at,
+        http_status = excluded.http_status,
+        content_completeness_level = excluded.content_completeness_level,
+        content_completeness_reason = excluded.content_completeness_reason,
+        content_completeness_settled_by = excluded.content_completeness_settled_by,
+        fork_raw_bodies = excluded.fork_raw_bodies,
+        updated_at = excluded.updated_at,
+        embedding = NULL,
+        embedding_model = NULL,
+        embedding_dims = NULL
     `);
 
     const completeness = result.contentCompleteness;
+    // Two rows can clash at once: one holds this url, another this normalized
+    // form. The update below can keep only one; REPLACE dropped both.
+    db.prepare(`
+      DELETE FROM url_cache WHERE url = @url AND normalized_url <> @normalizedUrl
+        AND EXISTS (SELECT 1 FROM url_cache WHERE normalized_url = @normalizedUrl)
+    `).run({ url: result.url, normalizedUrl });
     stmt.run({
       url: result.url,
       normalizedUrl,
@@ -149,6 +180,7 @@ export function cacheContent(
       contentHash: contentHash,
       fetchedAt: toIsoSeconds(now),
       expiresAt: toIsoSeconds(expiresAt),
+      updatedAt: toIsoSeconds(now),
       // Persist upstream status so cache lookups can branch
       // on 200 vs 404 vs 5xx instead of trusting body-hash alone.
       httpStatus: typeof result.statusCode === 'number' ? result.statusCode : null,
@@ -612,32 +644,37 @@ export function clearCacheEntries(options: {
   return result.changes;
 }
 
-// Counts cached URLs for an exact host (apex scoping — `blog.example.com`
-// and `example.com` are NOT collapsed). Leading `www.` is stripped to align
-// with normalizeUrl.
+// fork: count through a covering index without reading page bodies.
+export function countCachedUrls(): number {
+  const db = getDatabase();
+  const row = db.prepare(`
+    SELECT COUNT(*) AS n FROM url_cache INDEXED BY idx_url_cache_normalized
+  `).get() as { n: number };
+  return row.n;
+}
+
+// fork: normalized_url removes www and lowercases the host. These ranges cover
+// the old http/https, www/non-www and exact-origin cases without LIKE scans;
+// ports and subdomains remain outside the exact-host count.
 export function countCachedUrlsForDomain(domain: string): number {
   const db = getDatabase();
   const normalized = domain.toLowerCase().replace(/^www\./, '');
+  const httpOrigin = `http://${normalized}`;
+  const httpsOrigin = `https://${normalized}`;
   const stmt = db.prepare(`
     SELECT COUNT(*) AS n FROM url_cache
-    WHERE url LIKE 'http://' || ? || '/%'
-       OR url LIKE 'https://' || ? || '/%'
-       OR url LIKE 'http://www.' || ? || '/%'
-       OR url LIKE 'https://www.' || ? || '/%'
-       OR url = 'http://' || ?
-       OR url = 'https://' || ?
-       OR url = 'http://www.' || ?
-       OR url = 'https://www.' || ?
+    WHERE normalized_url = ?
+       OR normalized_url = ?
+       OR (normalized_url >= ? AND normalized_url < ?)
+       OR (normalized_url >= ? AND normalized_url < ?)
   `);
   const row = stmt.get(
-    normalized,
-    normalized,
-    normalized,
-    normalized,
-    normalized,
-    normalized,
-    normalized,
-    normalized,
+    httpOrigin,
+    httpsOrigin,
+    `${httpOrigin}/`,
+    `${httpOrigin}0`,
+    `${httpsOrigin}/`,
+    `${httpsOrigin}0`,
   ) as { n: number };
   return row.n;
 }

@@ -73,7 +73,8 @@ afterEach(() => {
 });
 
 describe.each(['http', 'tls'] as const)('%s redirect credential stripping', (tier) => {
-  it('strips caller credentials cross-host and keeps non-credential and conditional headers', async () => {
+  // fork: a caller header is for the origin the caller asked for; no other origin gets any of them.
+  it('strips caller credentials and every other caller header cross-host', async () => {
     const start = 'http://127.0.0.1/start';
     const final = 'http://127.0.0.2/final';
     const seen: SeenHop[] = [];
@@ -114,9 +115,9 @@ describe.each(['http', 'tls'] as const)('%s redirect credential stripping', (tie
     expect(seen[0].headers?.['aUtHoRiZaTiOn']).toBe('Bearer credential');
     const finalHeaders = seen[1].headers ?? {};
     for (const name of credentialNames) expect(finalHeaders[name]).toBeUndefined();
-    expect(finalHeaders['Accept-Language']).toBe('en');
-    expect(finalHeaders['If-None-Match']).toBe('etag');
-    expect(finalHeaders['If-Modified-Since']).toBe('date');
+    expect(finalHeaders['Accept-Language']).toBeUndefined();
+    expect(finalHeaders['If-None-Match']).toBeUndefined();
+    expect(finalHeaders['If-Modified-Since']).toBeUndefined();
   });
 
   it('keeps Authorization on a same-host redirect', async () => {
@@ -144,7 +145,7 @@ describe.each(['http', 'tls'] as const)('%s redirect credential stripping', (tie
     expect(seen[1].headers?.Authorization).toBeUndefined();
   });
 
-  it('does not restore stripped credentials when a later hop returns to the original host', async () => {
+  it('does not restore stripped headers when a later hop returns to the original host', async () => {
     const start = 'http://127.0.0.1/a';
     const middle = 'http://127.0.0.2/b';
     const final = 'http://127.0.0.1/final';
@@ -163,7 +164,7 @@ describe.each(['http', 'tls'] as const)('%s redirect credential stripping', (tie
     expect(seen).toHaveLength(3);
     expect(seen[2].headers?.Authorization).toBeUndefined();
     expect(seen[2].headers?.['X-API-Key']).toBeUndefined();
-    expect(seen[2].headers?.['Accept-Language']).toBe('en');
+    expect(seen[2].headers?.['Accept-Language']).toBeUndefined();
   });
 
   it('strips Authorization when the port changes', async () => {

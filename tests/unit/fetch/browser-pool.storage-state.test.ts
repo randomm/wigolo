@@ -51,7 +51,10 @@ function makePage() {
         : Promise.resolve({ textLen: 1000, nodes: 8 })),
     content: vi.fn().mockResolvedValue('<html><body>ok</body></html>'),
     screenshot: vi.fn().mockResolvedValue(Buffer.from('x')),
-    setExtraHTTPHeaders: vi.fn().mockImplementation(() =>
+    // fork: no CDP here (a Firefox-like page), so caller headers are refused (browser-route-guard.ts).
+    context: () => ({ newCDPSession: () => Promise.reject(new Error('no CDP')) }),
+    unroute: vi.fn().mockResolvedValue(undefined),
+    route: vi.fn().mockImplementation(() =>
       state.headersFail ? Promise.reject(new Error('headers failed')) : Promise.resolve(undefined)),
     on: vi.fn(),
     close: vi.fn().mockResolvedValue(undefined),
@@ -257,7 +260,7 @@ describe('browser-pool applies the auth storage state (#526)', () => {
     await expect(pool.fetchWithBrowser('https://example.com', {
       storageStatePath: STATE_PATH,
       headers: { 'x-test': '1' },
-    })).rejects.toThrow('headers failed');
+    })).rejects.toThrow(/headers need the chromium/);
 
     expect(state.contextsClosed).toBe(1);
     await pool.shutdown();
