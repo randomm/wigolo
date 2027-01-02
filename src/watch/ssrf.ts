@@ -130,7 +130,7 @@ function isPrivateIpv6(host: string): boolean {
  */
 function isLoopbackHostname(host: string): boolean {
   const h = host.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
-  if (h === 'localhost' || h.endsWith('.localhost')) return true;
+  if (h === 'localhost' || h === 'localhost.localdomain' || h.endsWith('.localhost')) return true;
   if (/^127\./.test(h)) return true;
   if (h === '::1' || h === '0:0:0:0:0:0:0:1') return true;
   const hexMapped = h.match(/^::(?:ffff:)?([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
