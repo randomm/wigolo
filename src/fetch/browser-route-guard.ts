@@ -5,18 +5,19 @@
 // makes (including every redirect hop, which Chromium pauses again) is seen before it is sent:
 //   - http(s) request: literal policy first (loopback refused unless the asked URL names loopback;
 //     private, link-local and metadata refused as in the HTTP tier). Refused => failRequest.
-//   - Document (navigation or iframe): also the resolved-address check, unless the egress proxy
-//     resolves (delegated mode).
+//   - then the resolved-address check, once per host, unless the egress proxy resolves (delegated mode).
 //   - caller headers (options.headers) are added only to requests whose origin equals the asked
 //     origin. Fetch.continueRequest's headers replace the whole list, so the request's own headers
 //     are passed with the caller's merged in, and any request to another origin that carries a
 //     caller header has it removed. A request needing no change is continued with no overrides.
 // Responses are not paused, so downloads and response handling stay with the browser.
 //
-// Firefox and WebKit have no CDP. There the guard falls back to page.route (caller headers on
-// same-origin requests only), and the browser-pool checks the redirect chain of the response after
-// goto (assertRedirectChain). Check-only for names: Chromium resolves on its own, so a name that
-// flips its record between this check and Chromium's lookup is not closed here (issue #207).
+// Firefox and WebKit have no CDP. There page.route refuses requests by the same rules, redirect hops are
+// checked from the response after goto (assertRedirectChain), and caller headers are refused.
+//
+// Not covered: popups, workers, and the parts an out-of-process iframe loads (the iframe's own address
+// is checked). Their content is never read. And names are check-only: Chromium resolves on its own, so a
+// name that flips its record between this check and Chromium's lookup is not closed here (issue #207).
 
 import type { CDPSession, Page, Request, Route } from 'playwright';
 import { getConfig } from '../config.js';
@@ -51,25 +52,40 @@ function isIpLiteral(host: string): boolean {
 }
 
 /**
- * Policy refusal for one target URL, or null when it may be requested. `dns` is set for
- * navigations (Documents) only: other requests get the literal check alone.
+ * Policy refusal for one target URL, or null when it may be requested. `navigation` is set for
+ * Documents: those need the fetch-private setting to reach a private address even when the asked page
+ * is local. `resolved` keeps one answer per host for the life of a page.
  */
 export async function browserTargetRefusal(
   target: string,
   label: string,
   askedUrl: string,
-  dns: boolean,
+  navigation: boolean,
+  resolved?: Map<string, Promise<string | null>>,
 ): Promise<string | null> {
   const p = policyFor(askedUrl);
   // A local page may load parts from a private address, but a navigation there needs the setting.
-  const allowPrivate = dns ? getConfig().fetchAllowPrivate : p.allowPrivate;
-  const literal = guardFetchUrl(target, label, { allowPrivate, refuseLoopback: p.refuseLoopback });
+  const opts = {
+    allowPrivate: navigation ? getConfig().fetchAllowPrivate : p.allowPrivate,
+    refuseLoopback: p.refuseLoopback,
+  };
+  const literal = guardFetchUrl(target, label, opts);
   if (!literal.ok) return `${literal.reason}. ${literal.hint}`;
-  if (!dns || egressMode().kind === 'delegated') return null;
+  if (egressMode().kind === 'delegated') return null;
   const host = literal.url.hostname;
   if (isIpLiteral(host)) return null;
-  const resolved = await guardResolvedHost(host, label, { allowPrivate, refuseLoopback: p.refuseLoopback });
-  return resolved.ok ? null : `${resolved.reason}. ${resolved.hint}`;
+  const check = async (): Promise<string | null> => {
+    const res = await guardResolvedHost(host, label, opts);
+    return res.ok ? null : `${res.reason}. ${res.hint}`;
+  };
+  if (!resolved) return check();
+  const key = `${navigation ? 'nav' : 'sub'} ${host}`;
+  let answer = resolved.get(key);
+  if (!answer) {
+    answer = check();
+    resolved.set(key, answer);
+  }
+  return answer;
 }
 
 /** Check the page's landing URL after the capture (scripts may have navigated it). Throws on refusal. */
@@ -143,13 +159,16 @@ export async function installBrowserRouteGuard(
   let session: CDPSession;
   try {
     session = await ctx.newCDPSession(page);
-  } catch {
+  } catch (err) {
+    // On Chromium this is a failure, and the page must not load unguarded.
+    if (typeof ctx.browser === 'function' && ctx.browser()?.browserType().name() === 'chromium') throw err;
     // Firefox and WebKit: no CDP. Route interception is the only hook they offer.
     return installRouteFallback(page, askedUrl, headers);
   }
   if (typeof session.send !== 'function') return null;
 
   const policy = policyFor(askedUrl);
+  const resolved = new Map<string, Promise<string | null>>();
   const callerNames = headers ? Object.keys(headers).map((n) => n.toLowerCase()) : [];
   const respond = async (requestId: string, method: 'continueRequest' | 'failRequest', extra: object) => {
     await session.send(`Fetch.${method}`, { requestId, ...extra }).catch(() => {});
@@ -160,7 +179,7 @@ export async function installBrowserRouteGuard(
       const url = ev.request.url;
       if (!/^https?:/i.test(url)) return void (await respond(ev.requestId, 'continueRequest', {}));
       const document = ev.resourceType === 'Document';
-      const refusal = await browserTargetRefusal(url, document ? 'navigation target' : 'subresource', askedUrl, document);
+      const refusal = await browserTargetRefusal(url, document ? 'navigation target' : 'subresource', askedUrl, document, resolved);
       if (refusal) return void (await respond(ev.requestId, 'failRequest', { errorReason: 'BlockedByClient' }));
       if (headers && callerNames.length > 0) {
         if (policy.askedOrigin !== null && originOf(url) === policy.askedOrigin) {
@@ -215,24 +234,30 @@ export async function installBrowserRouteGuard(
 }
 
 /**
- * Firefox and WebKit: page.route, for caller headers only. Without headers nothing is installed; the
- * redirect chain is then checked from the response after goto (see assertRedirectChain).
+ * Firefox and WebKit: page.route sees each request but not its redirect hops, so the redirect chain is
+ * checked from the response after goto (see assertRedirectChain). Headers set on a routed request
+ * follow its redirects to any host, so a fetch with caller headers is refused here.
  */
 async function installRouteFallback(
   page: Page,
   askedUrl: string,
   headers: Record<string, string> | undefined,
 ): Promise<BrowserGuard | null> {
-  if (!headers || Object.keys(headers).length === 0 || typeof page.route !== 'function') return null;
-  const asked = originOf(askedUrl);
+  if (headers && Object.keys(headers).length > 0) {
+    throw new Error('Custom headers need the chromium browser: other browsers would send them to every host a redirect names.');
+  }
+  if (typeof page.route !== 'function') return null;
+  const resolved = new Map<string, Promise<string | null>>();
   const handler = async (route: Route, request: Request): Promise<void> => {
     try {
-      if (asked !== null && originOf(request.url()) === asked) {
-        return void (await route.continue({ headers: { ...request.headers(), ...headers } }));
-      }
-      return void (await route.fallback());
+      const url = request.url();
+      const document = request.isNavigationRequest();
+      const refusal = /^https?:/i.test(url)
+        ? await browserTargetRefusal(url, document ? 'navigation target' : 'subresource', askedUrl, document, resolved)
+        : null;
+      await (refusal ? route.abort('blockedbyclient') : route.fallback());
     } catch {
-      await route.fallback().catch(() => {});
+      await route.abort('blockedbyclient').catch(() => {});
     }
   };
   await page.route('**/*', handler);

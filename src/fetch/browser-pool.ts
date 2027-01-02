@@ -778,6 +778,11 @@ export class MultiBrowserPool {
     // Bail out immediately if the caller's budget is already exhausted.
     if (options.signal?.aborted) throw options.signal.reason;
 
+    // fork: only Chromium can hold caller headers to one site (browser-route-guard.ts).
+    if (options.headers && !options.browserType && this.configuredTypes.includes('chromium')) {
+      options = { ...options, browserType: 'chromium' };
+    }
+
     // Monotonic start for the challenge-completion remaining-budget math below.
     const fetchStartMs = Date.now();
     const config = getConfig();
@@ -1181,6 +1186,8 @@ export class MultiBrowserPool {
               .catch(() => undefined);
           }
           if (download) {
+            // fork: where the file came from is checked like a landing page, before it is read.
+            if (typeof download.url === 'function') await assertLandedTarget(download.url(), url);
             const buf = await readDownloadBuffer(download, url, options.signal);
             if (buf) {
               log.debug('intercepted browser download, returning buffered bytes', { url, bytes: buf.length });

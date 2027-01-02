@@ -18,7 +18,7 @@ vi.mock('node:dns', async (importOriginal) => {
 });
 
 import { tlsFetch, _setTlsBackendForTests, _resetTlsBackend } from '../../../src/fetch/tls-tier.js';
-import { fetchWithPlaywright, closeDaemonBrowser } from '../../../src/fetch/playwright-tier.js';
+import { browserTargetRefusal } from '../../../src/fetch/browser-route-guard.js';
 import { defaultPdfProbe } from '../../../src/fetch/router.js';
 import { validateLinks } from '../../../src/search/validator.js';
 import { crawlRank } from '../../../src/search/find-similar/crawl-rank.js';
@@ -60,30 +60,13 @@ describe('tls tier: a redirect onto loopback is refused; a direct loopback fetch
   });
 });
 
-describe('playwright tier: a name that resolves to loopback is refused; a loopback page the caller asked for loads', () => {
-  let server: Server;
-  let port = 0;
-  beforeAll(async () => {
-    server = createServer((_req, res) => {
-      res.writeHead(200, { 'Content-Type': 'text/html' });
-      res.end('<!doctype html><html><body><p>dev-page</p></body></html>');
-    });
-    await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
-    port = (server.address() as AddressInfo).port;
+describe('browser tiers: a name that resolves to loopback is refused', () => {
+  it('for a navigation and for a part of the page', async () => {
+    for (const navigation of [true, false]) {
+      expect(await browserTargetRefusal('http://loop.test/', 'target url', 'http://pub.test/', navigation)).toMatch(/resolves to a blocked address/);
+      expect(await browserTargetRefusal('http://pub.test/', 'target url', 'http://pub.test/', navigation)).toBeNull();
+    }
   });
-  afterAll(async () => {
-    server.close();
-    await closeDaemonBrowser().catch(() => {});
-  });
-
-  it('refuses a public-looking name that resolves to loopback, before navigating', async () => {
-    await expect(fetchWithPlaywright(`http://loop.test:${port}/`, { timeoutMs: 15000 })).rejects.toThrow(/resolves to a blocked address/);
-  });
-
-  it('loads a loopback page the caller asked for', async () => {
-    const out = await fetchWithPlaywright(`http://127.0.0.1:${port}/`, { timeoutMs: 15000 });
-    expect(out.text).toContain('dev-page');
-  }, 30000);
 });
 
 describe('router PDF probe: a loopback hop is refused; a public PDF is probed', () => {

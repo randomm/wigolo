@@ -52,3 +52,11 @@ describe('guardResolvedHost refuseLoopback', () => {
     expect(r.ok).toBe(true);
   });
 });
+
+describe('a trailing dot does not hide a local name', () => {
+  it('treats localhost. as localhost', () => {
+    expect(namesLoopback('http://localhost.:3000/')).toBe(true);
+    expect(guardFetchUrl('http://localhost./', 'x', { refuseLoopback: true }).ok).toBe(false);
+    expect(guardFetchUrl('http://metadata.google.internal./', 'x').ok).toBe(false);
+  });
+});

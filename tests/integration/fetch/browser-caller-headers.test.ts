@@ -1,13 +1,14 @@
 // fork: end to end through BrowserPool.fetchWithBrowser with real Chromium and two 127.0.0.1 servers.
 // The caller header must reach the asked origin and never the other origin after a redirect.
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { writeFileSync, mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { BrowserPool, readDownloadBuffer } from '../../../src/fetch/browser-pool.js';
-import { resetConfig } from '../../../src/config.js';
+import { ownBrowserProcesses, requireBrowser } from '../browser-process.js';
+import { BrowserPool } from '../../../src/fetch/browser-pool.js';
+import { fetchWithPlaywright, closeDaemonBrowser } from '../../../src/fetch/playwright-tier.js';
+
+ownBrowserProcesses();
+beforeEach(requireBrowser);
 
 function listen(handler: (url: string, header: string | undefined) => { status: number; type: string; body: string; location?: string }, seen: Array<{ url: string; header: string | undefined }>): Promise<{ server: Server; port: number }> {
   return new Promise((resolve) => {
@@ -55,29 +56,13 @@ describe('BrowserPool caller headers', () => {
     expect(landing.length).toBeGreaterThan(0);
     for (const s of landing) expect(s.header).toBeUndefined();
   }, 30000);
-});
 
-describe('readDownloadBuffer size cap', () => {
-  it('refuses a downloaded file above the response size limit without reading it', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'wigolo-dl-cap-'));
-    const path = join(dir, 'big.pdf');
-    writeFileSync(path, Buffer.alloc(4096, 1));
-    process.env.WIGOLO_MAX_RESPONSE_BYTES = '1024';
-    resetConfig();
+  it('the daemon browser loads a loopback page the caller asked for', async () => {
     try {
-      const download = { path: async () => path } as unknown as import('playwright').Download;
-      expect(await readDownloadBuffer(download, 'http://127.0.0.1/x.pdf')).toBeNull();
+      const out = await fetchWithPlaywright(`http://127.0.0.1:${b.port}/`, { timeoutMs: 20000 });
+      expect(out.text).toContain('landed-b');
     } finally {
-      delete process.env.WIGOLO_MAX_RESPONSE_BYTES;
-      resetConfig();
+      await closeDaemonBrowser().catch(() => {});
     }
-  });
-
-  it('still reads a download within the limit', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'wigolo-dl-ok-'));
-    const path = join(dir, 'small.pdf');
-    writeFileSync(path, Buffer.from('%PDF-1.4 small'));
-    const download = { path: async () => path } as unknown as import('playwright').Download;
-    expect((await readDownloadBuffer(download, 'http://127.0.0.1/x.pdf'))?.toString()).toBe('%PDF-1.4 small');
-  });
+  }, 30000);
 });

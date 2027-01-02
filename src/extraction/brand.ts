@@ -964,6 +964,7 @@ async function fetchImageWithinPolicy(
     // second lookup cannot answer with a private one (DNS rebinding). Same shape as the HTTP tier:
     // delegated egress lets the proxy resolve; a hop the proxy takes is not pinned.
     const egress = egressMode();
+    if (egress.kind === 'misconfigured') return null; // as the other fetch tiers: never around the proxy
     const proxied = egress.kind === 'delegated' || shouldProxyHop(currentUrl);
     const rhost = guard.url.hostname;
     const isIpLiteral = /^\d{1,3}(\.\d{1,3}){3}$/.test(rhost) || rhost.includes(':');

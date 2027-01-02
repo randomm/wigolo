@@ -129,7 +129,7 @@ function isPrivateIpv6(host: string): boolean {
  * 127/8, and ::1 in every spelling WHATWG URL parsing can produce (::ffff:7f00:1, ::7f00:1, dotted).
  */
 function isLoopbackHostname(host: string): boolean {
-  const h = host.toLowerCase().replace(/^\[|\]$/g, '');
+  const h = host.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
   if (h === 'localhost' || h.endsWith('.localhost')) return true;
   if (/^127\./.test(h)) return true;
   if (h === '::1' || h === '0:0:0:0:0:0:0:1') return true;
@@ -190,7 +190,7 @@ export function guardUrl(raw: string, fieldLabel: string): SsrfResult {
     };
   }
 
-  const host = parsed.hostname.toLowerCase();
+  const host = parsed.hostname.toLowerCase().replace(/\.$/, ''); // fork: 'localhost.' is localhost
   if (PRIVATE_HOSTNAMES.has(host)) {
     return {
       ok: false,
@@ -287,7 +287,7 @@ export function guardFetchUrl(
     };
   }
 
-  const host = parsed.hostname.toLowerCase();
+  const host = parsed.hostname.toLowerCase().replace(/\.$/, ''); // fork: 'localhost.' is localhost
   if (PRIVATE_HOSTNAMES.has(host)) {
     // Loopback aliases (localhost, localhost.localdomain) are exempted
     // for fetch/crawl — the docs promise local dev servers work. Metadata
