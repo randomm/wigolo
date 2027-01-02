@@ -26,6 +26,8 @@
 - **fork** Searches still running when `research` reaches its time limit are cancelled, and the last-resort browser search no longer runs past the search deadline.
 
 ### Fixed
+- **fork** Fetches no longer reach loopback through a public page: a redirect to `127.0.0.1` or `localhost`, or a name that resolves to loopback, is refused unless the URL you asked for names loopback, in every fetch tier and in search link checks. Browser pages also refuse private and metadata addresses per request, including subresources.
+- **fork** Caller headers such as `Authorization`, `Cookie` or a custom `X-` header go only to the origin you asked for: they are no longer sent to other hosts or after a cross-origin redirect, and the palette image fetch checks and pins the resolved address of each hop. Browser downloads above the response size limit are refused instead of read into memory.
 - **fork** Pages on Wikipedia and the other Wikimedia sites load again over plain HTTP. Wikimedia answers an automated client that uses a browser's name with a 429, so `wigolo` now says who it is there. A user agent you set yourself still wins.
 - **fork** Links without a host (`http:///url?…`), which the aggregator sometimes returns for Google, are left out of the results. Nothing can open them.
 - **fork** `find_similar` uses the words of the address when the page refuses the fetch. Before, a refused fetch and a failed one both left it without any search terms.

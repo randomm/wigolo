@@ -7,7 +7,7 @@ import type { SmartRouter } from '../../fetch/router.js';
 import { getExtractProvider } from '../../providers/extract-provider.js';
 import { getEmbedProvider } from '../../providers/embed-provider.js';
 import { createLogger } from '../../logger.js';
-import { guardFetchUrl } from '../../watch/ssrf.js';
+import { guardFetchUrl, namesLoopback } from '../../watch/ssrf.js'; // fork: loopback
 import { getConfig } from '../../config.js';
 
 const log = createLogger('search');
@@ -107,8 +107,9 @@ export async function crawlRank(
   // metadata/private target. Skip refused links (per-link skip-not-fail) so a
   // single hostile link doesn't fail the whole discovery run.
   const allowPrivate = getConfig().fetchAllowPrivate;
+  const refuseLoopback = !namesLoopback(seedUrl); // fork: a public seed's links never reach loopback
   const allowedLinks = filteredLinks.filter((link) => {
-    const g = guardFetchUrl(link, 'link', { allowPrivate });
+    const g = guardFetchUrl(link, 'link', { allowPrivate, refuseLoopback });
     if (!g.ok) {
       log.debug('crawl-rank skipping SSRF-refused discovered link', { link, reason: g.reason });
       return false;

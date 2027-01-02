@@ -18,9 +18,9 @@ import { getConfig } from '../config.js';
 import { createLogger } from '../logger.js';
 import { anySignal } from '../util/abort.js';
 import { shutdownSignal } from '../util/shutdown.js';
-import { guardFetchUrl, guardResolvedHost } from '../watch/ssrf.js';
+import { guardFetchUrl, guardResolvedHost, namesLoopback } from '../watch/ssrf.js'; // fork: loopback
 import { readCapped } from './read-capped.js';
-import { shouldStripCredentialsOnRedirect, stripCredentialHeaders } from './redirect-headers.js';
+import { headersForHop, shouldStripCredentialsOnRedirect, stripCredentialHeaders } from './redirect-headers.js'; // fork: caller headers per origin
 import { egressMode, egressMisconfiguredMessage } from './egress-proxy.js'; // fork: egress-proxy-ssrf
 
 const log = createLogger('fetch');
@@ -311,6 +311,8 @@ export async function tlsFetch(url: string, options: TlsFetchOptions = {}): Prom
     // Once a redirect strips credentials, later hops reuse the filtered set. Each
     // profile attempt starts over at the caller's URL, so it starts unfiltered.
     let hopHeaders = options.headers;
+    // fork: loopback is reachable only when the URL the caller asked for names it.
+    const refuseLoopback = !namesLoopback(url);
     const seen = new Set<string>();
     for (let hop = 0; hop <= maxHops; hop++) {
       if (seen.has(current)) throw new Error(`redirect loop at ${current}`);
@@ -326,7 +328,7 @@ export async function tlsFetch(url: string, options: TlsFetchOptions = {}): Prom
         const rhost = new URL(current).hostname;
         const isIpLiteral = /^\d{1,3}(\.\d{1,3}){3}$/.test(rhost) || rhost.includes(':');
         if (!isIpLiteral) {
-          const resolved = await guardResolvedHost(rhost, 'target url', { allowPrivate });
+          const resolved = await guardResolvedHost(rhost, 'target url', { allowPrivate, refuseLoopback }); // fork: loopback
           if (!resolved.ok) {
             throw new Error(`Redirect blocked: ${resolved.reason}. ${resolved.hint}`);
           }
@@ -350,13 +352,14 @@ export async function tlsFetch(url: string, options: TlsFetchOptions = {}): Prom
         const loc = headersToRecord(resp.headers)['location'];
         if (!loc) return resp;
         const next = new URL(loc, current).toString();
-        const guard = guardFetchUrl(next, 'redirect location', { allowPrivate });
+        const guard = guardFetchUrl(next, 'redirect location', { allowPrivate, refuseLoopback }); // fork: loopback
         if (!guard.ok) {
           throw new Error(`Redirect blocked: ${guard.reason}. ${guard.hint}`);
         }
         if (shouldStripCredentialsOnRedirect(current, next)) {
           hopHeaders = stripCredentialHeaders(hopHeaders);
         }
+        hopHeaders = headersForHop(url, next, hopHeaders); // fork: caller headers stay on the asked origin
         current = next;
         continue;
       }

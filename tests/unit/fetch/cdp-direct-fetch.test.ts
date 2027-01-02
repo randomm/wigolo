@@ -301,6 +301,16 @@ describe('cdpDirectFetch — start the installed Chrome + orchestrate the raw-CD
     expect(h.closeChrome).toHaveBeenCalledTimes(1);
   });
 
+  // fork: a public name that resolves to loopback is refused the same way (the caller did not ask for it).
+  it('SSRF: a public name that resolves to loopback must NOT egress', async () => {
+    const h = makeHarness();
+    _setCdpDirectFetchDepsForTests(h.deps);
+    const result = await cdpDirectFetch('https://looks-public.example', { lookup: lookupTo([{ address: '127.0.0.1', family: 4 }]) });
+    expect(result).toBeNull();
+    expect(h.calls).not.toContain('Page.navigate');
+    expect(h.closeChrome).toHaveBeenCalledTimes(1);
+  });
+
   it('empty-content null path: a transport yielding "" returns null AND tears down', async () => {
     const calls: string[] = [];
     let closedFlag = false;

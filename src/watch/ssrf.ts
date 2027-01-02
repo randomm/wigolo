@@ -125,6 +125,36 @@ function isPrivateIpv6(host: string): boolean {
 }
 
 /**
+ * fork: does this hostname name loopback by name or literal? Covers localhost, *.localhost, the whole
+ * 127/8, and ::1 in every spelling WHATWG URL parsing can produce (::ffff:7f00:1, ::7f00:1, dotted).
+ */
+function isLoopbackHostname(host: string): boolean {
+  const h = host.toLowerCase().replace(/^\[|\]$/g, '');
+  if (h === 'localhost' || h.endsWith('.localhost')) return true;
+  if (/^127\./.test(h)) return true;
+  if (h === '::1' || h === '0:0:0:0:0:0:0:1') return true;
+  const hexMapped = h.match(/^::(?:ffff:)?([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+  if (hexMapped && (parseInt(hexMapped[1], 16) >> 8) === 0x7f) return true;
+  const dottedMapped = h.match(/^::(?:ffff:)?(\d+\.\d+\.\d+\.\d+)$/);
+  if (dottedMapped && /^127\./.test(dottedMapped[1])) return true;
+  return false;
+}
+
+/**
+ * fork: true when the URL the CALLER asked for is itself loopback, by name or literal. Loopback is
+ * reachable only in that case: a redirect hop or a name resolving to loopback, reached from a public
+ * request, is refused (`refuseLoopback: true` on guardFetchUrl / guardResolvedHost). An unparseable
+ * URL is not loopback.
+ */
+export function namesLoopback(raw: string): boolean {
+  try {
+    return isLoopbackHostname(new URL(raw).hostname);
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Guard a single URL string. Returns `{ ok:true, url }` on accept, or
  * `{ ok:false, reason, hint }` on reject. Callers should pipe the reject
  * payload straight into a StageError envelope.
@@ -193,6 +223,16 @@ export function guardUrl(raw: string, fieldLabel: string): SsrfResult {
   return { ok: true, url: parsed };
 }
 
+/** fork: refusal for a loopback target that the caller did not ask for (see namesLoopback). */
+function loopbackRefusal(fieldLabel: string, host: string): SsrfRejection {
+  return {
+    ok: false,
+    code: SSRF_CODES.PRIVATE_TARGET,
+    reason: `${fieldLabel} points at loopback (${host}), which the requested URL did not name`,
+    hint: 'Loopback is reachable only when the requested URL itself points at localhost. A public page cannot redirect or resolve the fetch onto it.',
+  };
+}
+
 /**
  * Fetch/crawl-friendly URL guard. Same as `guardUrl` but EXEMPTS loopback
  * (127.0.0.0/8, ::1) and link-local IPv6 (fe80::/10) so local dev servers
@@ -215,7 +255,7 @@ export function guardUrl(raw: string, fieldLabel: string): SsrfResult {
 export function guardFetchUrl(
   raw: string,
   fieldLabel: string,
-  opts: { allowPrivate?: boolean } = {},
+  opts: { allowPrivate?: boolean; refuseLoopback?: boolean } = {},
 ): SsrfResult {
   if (typeof raw !== 'string' || raw.trim() === '') {
     return {
@@ -256,6 +296,7 @@ export function guardFetchUrl(
       host === 'localhost' ||
       host === 'localhost.localdomain'
     ) {
+      if (opts.refuseLoopback) return loopbackRefusal(fieldLabel, host); // fork: loopback
       return { ok: true, url: parsed };
     }
     return {
@@ -281,8 +322,13 @@ export function guardFetchUrl(
   // We can't reuse isLoopbackIpv4 here because it also matches private +
   // link-local ranges; check just the 127/8 octet ourselves.
   if (/^127\./.test(host)) {
+    if (opts.refuseLoopback) return loopbackRefusal(fieldLabel, host); // fork: loopback
     return { ok: true, url: parsed };
   }
+
+  // fork: a name under .localhost resolves to loopback on systemd-resolved hosts; refuse it by name
+  // when the caller did not ask for loopback. Without the option it stays a plain public name.
+  if (opts.refuseLoopback && host.endsWith('.localhost')) return loopbackRefusal(fieldLabel, host);
 
   // Link-local IPv4 (169.254/16) — ALWAYS blocked. Covers AWS / GCP / Azure
   // instance metadata endpoints (169.254.169.254). Never a legitimate
@@ -351,6 +397,7 @@ export function guardFetchUrl(
     // through this function. Restoring the documented exemption here.
     const bracketless = host.replace(/^\[|\]$/g, '');
     if (bracketless === '::1' || bracketless === '0:0:0:0:0:0:0:1') {
+      if (opts.refuseLoopback) return loopbackRefusal(fieldLabel, bracketless); // fork: loopback
       return { ok: true, url: parsed };
     }
     if (isPrivateIpv6(host)) {
@@ -437,13 +484,14 @@ function isResolvedLoopback(address: string): boolean {
 export async function guardResolvedHost(
   hostname: string,
   fieldLabel: string,
-  opts: { allowPrivate?: boolean; lookup?: LookupAll } = {},
+  opts: { allowPrivate?: boolean; lookup?: LookupAll; refuseLoopback?: boolean } = {},
 ): Promise<ResolveGuardResult> {
   const addresses = await resolveAll(hostname, opts.lookup);
   if (!addresses) return { ok: true };
   for (const { address, family } of addresses) {
     const ipUrl = family === 6 ? `http://[${address}]/` : `http://${address}/`;
-    const res = guardFetchUrl(ipUrl, fieldLabel, { allowPrivate: opts.allowPrivate });
+    // fork: a name that resolves to loopback is refused unless the caller asked for loopback.
+    const res = guardFetchUrl(ipUrl, fieldLabel, { allowPrivate: opts.allowPrivate, refuseLoopback: opts.refuseLoopback });
     if (!res.ok) {
       return {
         ...res,

@@ -1,5 +1,5 @@
 import { chromium, firefox, webkit, type Browser, type BrowserContext, type Download } from 'playwright';
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { getConfig } from '../config.js';
 import { createLogger } from '../logger.js';
 import { BrowserSelector, type SelectionStrategy } from './browser-selector.js';
@@ -28,7 +28,9 @@ import { resolveStealthUA, stealthLaunchArgs, stealthContextOptions, parseChrome
 import { humanizePage } from './behavior.js';
 import { recordDomainClearance, clearDomainClearance } from '../cache/store.js';
 import { CLEARANCE_COOKIE_NAME, clearanceExpiresIso } from './clearance-reuse.js';
-import { guardResolvedHost } from '../watch/ssrf.js';
+import { guardResolvedHost, namesLoopback } from '../watch/ssrf.js'; // fork: loopback
+import { installBrowserRouteGuard, assertLandedTarget, assertRedirectChain, configuredProxyAuth, type BrowserGuard } from './browser-route-guard.js'; // fork: per-request policy + caller headers per origin
+import { maxWireBytes } from './read-capped.js'; // fork: download size cap
 import { BrowserLaunchError } from './machine-failure.js';
 import type { RawFetchResult, BrowserType, ActionResult, BrowserAction, ChallengeClass, SolveMethod } from '../types.js';
 
@@ -225,7 +227,8 @@ const DOWNLOAD_EVENT_WAIT_MS = 3000;
 
 // Read a captured Playwright download into a Buffer, bounded by the caller's
 // abort signal. Returns null when the bytes cannot be read.
-async function readDownloadBuffer(
+// fork: exported for the size-cap test.
+export async function readDownloadBuffer(
   download: Download,
   url: string,
   signal?: AbortSignal,
@@ -236,6 +239,13 @@ async function readDownloadBuffer(
       abortRejection(signal),
     ]);
     if (!path) return null;
+    // fork: check the size before reading. Bytes above the HTTP body cap are refused, not buffered.
+    const limit = maxWireBytes();
+    const size = (await stat(path)).size;
+    if (limit > 0 && size > limit) {
+      log.warn('intercepted download exceeds the response size limit, not read', { url, bytes: size, limit });
+      return null;
+    }
     return await Promise.race([
       readFile(path),
       abortRejection(signal),
@@ -1066,6 +1076,8 @@ export class MultiBrowserPool {
       page.on('download', (dl) => { capturedDownload = dl; });
     }
 
+    // fork: the request policy for this page (CDP Fetch, or the route fallback); disposed in finally.
+    let routeGuard: BrowserGuard | null = null;
     let statusCode = 200;
     let contentType = '';
     let responseHeaders: Record<string, string> = {};
@@ -1089,9 +1101,10 @@ export class MultiBrowserPool {
     try {
       // Inside the try so a rejection still runs the cleanup in the finally
       // (closing a dedicated context, or releasing a pooled one).
-      if (options.headers) {
-        await page.setExtraHTTPHeaders(options.headers);
-      }
+      // fork: a per-page request policy (browser-route-guard.ts, CDP Fetch on Chromium). Caller headers
+      // reach only the asked origin, and loopback, private and metadata targets are refused per request.
+      // Replaces the page-wide setExtraHTTPHeaders, which sent the headers to every host the page touched.
+      routeGuard = await installBrowserRouteGuard(page, url, options.headers, configuredProxyAuth());
 
       // Pre-navigation fetch-time SSRF re-check. `guardFetchUrl` (applied
       // upstream on input + every redirect hop before a fetch reaches the
@@ -1113,6 +1126,7 @@ export class MultiBrowserPool {
         if (navHost && !isIpLiteral) {
           const resolved = await guardResolvedHost(navHost, 'target url', {
             allowPrivate: getConfig().fetchAllowPrivate,
+            refuseLoopback: !namesLoopback(url), // fork: loopback only when the caller asked for it
           });
           if (!resolved.ok) {
             throw new Error(`${resolved.reason}. ${resolved.hint}`);
@@ -1136,6 +1150,8 @@ export class MultiBrowserPool {
           abortRejection(options.signal),
         ]);
 
+        // fork: without CDP the guard cannot see redirect hops, so check the chain from the response.
+        if (response && routeGuard?.mode !== 'cdp' && typeof response.request === 'function') await assertRedirectChain(response, url);
         if (response) {
           statusCode = response.status();
           finalUrl = response.url();
@@ -1461,6 +1477,8 @@ export class MultiBrowserPool {
       // navigation during initial hydration. If page.content() runs mid-
       // transition Playwright throws "Execution context was destroyed".
       // Retry briefly so a hydration nav doesn't fail the whole fetch.
+      // fork: the landing URL (after redirects and scripts) is checked before its content is read.
+      if (typeof page.url === 'function') await assertLandedTarget(page.url(), url);
       const html = await readContentWithRetry(page, url);
 
       // A challenge poll that "cleared" but whose fully-hydrated body is still
@@ -1533,6 +1551,7 @@ export class MultiBrowserPool {
       // redundant close call if abort fires after we're already in finally.
       options.signal?.removeEventListener('abort', onAbort);
       // Close the page; tolerate already-closed (double-close is safe).
+      await routeGuard?.dispose();
       await page.close().catch(() => {});
       if (cdpBrowser) {
         await cdpBrowser.close().catch(() => {});

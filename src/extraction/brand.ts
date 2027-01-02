@@ -3,7 +3,11 @@ import { createLogger } from '../logger.js';
 import type { BrandExtractionOutput } from '../types.js';
 import { extractJsonLd } from './jsonld.js';
 import { extractPaletteFromBuffer, MAX_IMAGE_BYTES } from './brand-palette.js';
-import { guardUrl } from '../watch/ssrf.js';
+import { guardUrl, guardResolvedHost } from '../watch/ssrf.js'; // fork: resolved-address check
+import type { Dispatcher } from 'undici'; // fork: pinned image sockets
+import { egressMode, egressProxyDispatcher } from '../fetch/egress-proxy.js'; // fork: delegated image fetch
+import { shouldProxyHop } from '../fetch/proxy-dispatcher.js'; // fork: per-hop proxy decision
+import { createPinnedAgent } from '../fetch/pinned-dispatcher.js'; // fork: pin to validated addresses
 import { readCapped, isResponseTooLarge } from '../fetch/read-capped.js';
 
 const log = createLogger('extract');
@@ -924,7 +928,21 @@ const MAX_REDIRECT_HOPS = 3;
  * keeps the bandwidth honest: the spec's 2s round-trip budget assumes
  * we don't pull a 50MB hero image just to throw it away.
  */
+// fork: every hop's agents are closed once the whole fetch is done, success or not.
 export const defaultImageFetcher: BrandImageFetcher = async (url, opts) => {
+  const agents: Dispatcher[] = [];
+  try {
+    return await fetchImageWithinPolicy(url, opts, agents);
+  } finally {
+    for (const agent of agents) void agent.close().catch(() => {});
+  }
+};
+
+async function fetchImageWithinPolicy(
+  url: string,
+  opts: Parameters<BrandImageFetcher>[1],
+  agents: Dispatcher[],
+): ReturnType<BrandImageFetcher> {
   const timeoutMs = opts?.timeoutMs ?? PALETTE_FETCH_TIMEOUT_MS;
   // Single shared deadline across the redirect chain — chained hops cannot
   // smuggle around the budget by spinning out the abort signal each hop.
@@ -942,6 +960,27 @@ export const defaultImageFetcher: BrandImageFetcher = async (url, opts) => {
       return null;
     }
 
+    // fork: resolve the name and check every address, then pin the socket to those addresses so a
+    // second lookup cannot answer with a private one (DNS rebinding). Same shape as the HTTP tier:
+    // delegated egress lets the proxy resolve; a hop the proxy takes is not pinned.
+    const egress = egressMode();
+    const proxied = egress.kind === 'delegated' || shouldProxyHop(currentUrl);
+    const rhost = guard.url.hostname;
+    const isIpLiteral = /^\d{1,3}(\.\d{1,3}){3}$/.test(rhost) || rhost.includes(':');
+    let pinned: Dispatcher | undefined;
+    if (!isIpLiteral) {
+      const resolved = await guardResolvedHost(rhost, 'image_url', { refuseLoopback: true });
+      if (!resolved.ok || (!resolved.addresses?.length && !proxied)) {
+        log.debug('palette fetch: image host failed the resolved-address check', { url: currentUrl, hop });
+        return null;
+      }
+      if (resolved.addresses?.length && !proxied) {
+        pinned = createPinnedAgent(rhost, resolved.addresses);
+        agents.push(pinned);
+      }
+    }
+    const dispatcher = egress.kind === 'delegated' ? egressProxyDispatcher(egress) : pinned;
+
     let response: Response;
     try {
       response = await fetch(currentUrl, {
@@ -952,7 +991,8 @@ export const defaultImageFetcher: BrandImageFetcher = async (url, opts) => {
         },
         signal,
         redirect: 'manual',
-      });
+        ...(dispatcher ? ({ dispatcher } as Record<string, unknown>) : {}),
+      } as RequestInit);
     } catch (err) {
       log.debug('palette fetch failed', { url: currentUrl, error: String(err) });
       return null;

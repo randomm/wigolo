@@ -25,6 +25,18 @@
  */
 import { describe, it, expect, vi } from 'vitest';
 import sharp from 'sharp';
+
+// fork: the example hosts must resolve (to a public address, never connected: fetch is stubbed), so
+// the resolved-address check in defaultImageFetcher runs against them as it would in production.
+vi.mock('node:dns', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:dns')>();
+  const lookup = (host: string, opts: unknown, cb?: (...args: unknown[]) => void) => {
+    const callback = typeof opts === 'function' ? (opts as (...a: unknown[]) => void) : cb!;
+    if (host.endsWith('.example')) return callback(null, [{ address: '93.184.216.34', family: 4 }]);
+    return callback(Object.assign(new Error('ENOTFOUND'), { code: 'ENOTFOUND' }), []);
+  };
+  return { ...actual, lookup, default: { ...actual, lookup } };
+});
 import {
   extractBrand,
   extractBrandAsync,

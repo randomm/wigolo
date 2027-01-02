@@ -1,5 +1,6 @@
 import type { FetchOutput, CrawlInput, CrawlOutput, CrawlResultItem, LinkEdge, RawFetchResult } from '../types.js';
 import { matchesPatterns, canonicalForCrawl, canonicalForOutput, stripFragment } from './url-utils.js';
+import { namesLoopback } from '../watch/ssrf.js'; // fork: loopback
 import { RateLimiter } from './rate-limiter.js';
 import { RobotsParser } from './robots.js';
 import {
@@ -321,6 +322,9 @@ export class Crawler {
       try {
         const parsed = new URL(link);
         if (parsed.origin !== seedOrigin) return false;
+        // fork: a public crawl never follows a link onto loopback (same-origin already excludes it for a
+        // public seed; this keeps the rule explicit for any origin that reaches here).
+        if (namesLoopback(link) && !namesLoopback(seedOrigin)) return false;
         if (visited.has(canonicalForCrawl(link))) return false;
         if (!matchesPatterns(link, includePatterns, excludePatterns)) return false;
         if (robotsParser && !robotsParser.isAllowed(parsed.pathname)) return false;
